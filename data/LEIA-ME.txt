@@ -1,0 +1,1 @@
+Copie sua pasta data/ do projeto antigo para esta pasta. Nunca substitua seu banco sem backup.

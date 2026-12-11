@@ -1,0 +1,2 @@
+# Biblioteca MIT em pasta adjacente pyLMUSharedMemory/ (git clone)
+# Sem dependências PyPI para a etapa 1

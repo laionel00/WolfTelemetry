@@ -1,0 +1,20 @@
+WOLF TELEMETRY — atualização v1.1
+
+1. Feche o LMU e o Wolf Telemetry. Execute PARAR_WOLF.bat se usa a inicialização automática.
+2. Faça backup da pasta data (com o gravador fechado).
+3. Extraia os arquivos deste ZIP diretamente na pasta Wolf_Telemetry_v0_4, substituindo os arquivos de mesmo nome.
+4. Execute dist\WolfTelemetry.exe. Use **Iniciar** no painel para procurar o LMU e começar a gravação.
+
+O ZIP não contém seu banco SQLite nem arquivos WAL/SHM. Seus dados permanecem no lugar.
+
+NOVIDADES
+- Abas independentes na academia de setup, incluindo motor/radiadores e aerodinâmica.
+- Temperatura de água e óleo por volta (média e pico), temperatura da pista e ar nos gráficos térmicos.
+- Força G lateral/longitudinal (mínimo/máximo), carga aerodinâmica dianteira/traseira, balanço aerodinâmico, carga total dos pneus e altura do carro.
+- Amostragem padrão 5 Hz (antes 2 Hz). O banco poderá crescer mais rapidamente; --hz 2 continua disponível.
+- Voltas contabilizadas pelo scoring mesmo sem tempo ou setores; recuperação de cruzamentos históricos a partir dos dados armazenados, sem inventar tempos.
+- Voltas sem tempo oficial permanecem visíveis, mas não entram na volta ideal.
+- Botão Limpar banco: pare o gravador antes de usar. Confirme digitando LIMPAR. Remove sessões, amostras, tempos, favoritos e setups registrados. Não apaga o arquivo SQLite; o espaço pode ser reutilizado pelo banco. Não há desfazer.
+
+LIMITAÇÕES
+Novos sensores só estarão disponíveis em novas gravações; dados históricos não gravados não são recuperáveis. Se o jogo fornecer zero/valores indisponíveis, não se pode deduzir a carga real. A carga aerodinâmica não equivale à aderência medida. Os picos G são amostrados, não contínuos. Testes executados com SQLite e dados simulados, incluindo recuperação de sessão real do banco fornecido. A integração com o LMU ao vivo no Windows ainda precisa ser validada.

@@ -1,0 +1,355 @@
+"""Wolf Telemetry dashboard etapa A; Python 3.10+, no third-party dependencies."""
+from __future__ import annotations
+import argparse, json, sqlite3, webbrowser, math, re, logging
+from collections import defaultdict
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse, parse_qs
+
+ROOT = Path(__file__).resolve().parent
+DEFAULT_DB = ROOT / 'data' / 'wolf_telemetry.db'
+HTML = (ROOT / 'dashboard.html').read_text(encoding='utf8') if (ROOT / 'dashboard.html').exists() else ''
+
+def connect(db):
+    con=sqlite3.connect(f'file:{db.as_posix()}?mode=ro', uri=True, timeout=3)
+    con.row_factory=sqlite3.Row
+    return con
+
+def ensure_db(db):
+    db.parent.mkdir(parents=True,exist_ok=True)
+    from wolf import SCHEMA
+    with sqlite3.connect(db,timeout=8) as c:
+        c.executescript(SCHEMA)
+        c.execute("CREATE TABLE IF NOT EXISTS imported_setups(session_id INTEGER PRIMARY KEY, filename TEXT NOT NULL, settings_json TEXT NOT NULL, imported_at TEXT DEFAULT CURRENT_TIMESTAMP)")
+        c.execute('CREATE TABLE IF NOT EXISTS session_flags(session_id INTEGER PRIMARY KEY, favorite INTEGER NOT NULL DEFAULT 0)')
+        c.execute('''CREATE TABLE IF NOT EXISTS setup_changes (
+          id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL, lap INTEGER NOT NULL,
+          part TEXT NOT NULL, old_value REAL, new_value REAL NOT NULL,
+          unit TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+          registered_at TEXT NOT NULL DEFAULT (datetime('now')),
+          FOREIGN KEY(session_id) REFERENCES sessions(id))''')
+        c.execute('CREATE INDEX IF NOT EXISTS ix_setup_session_lap ON setup_changes(session_id,lap)')
+        if 'source' not in [r[1] for r in c.execute('PRAGMA table_info(setup_changes)')]:c.execute("ALTER TABLE setup_changes ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'")
+        c.execute("""CREATE TABLE IF NOT EXISTS setup_snapshots(id INTEGER PRIMARY KEY,session_id INTEGER NOT NULL,lap INTEGER NOT NULL,captured_at TEXT NOT NULL DEFAULT (datetime('now')),endpoint TEXT NOT NULL,settings_json TEXT NOT NULL)""")
+
+def parse_svm(raw):
+    section='HEADER'; result={}
+    for line in raw.splitlines():
+        line=line.strip()
+        if line.startswith('[') and line.endswith(']'): section=line[1:-1]; continue
+        if not line or line.startswith('//') or '=' not in line: continue
+        key,value=line.split('=',1); code,sep,display=value.partition('//')
+        result.setdefault(section,{})[key.strip()]={'raw':code.strip(),'display':display.strip() if sep else code.strip()}
+    if 'VehicleClassSetting' not in result.get('HEADER',{}): raise ValueError('SVM inválido: classe do veículo ausente')
+    return result
+
+def sql_sessions(db):
+    if not db.exists(): return []
+    with connect(db) as con:
+        return [dict(r) for r in con.execute('''SELECT s.*, COALESCE((SELECT favorite FROM session_flags f WHERE f.session_id=s.id),0) AS favorite, (SELECT COUNT(*) FROM samples x WHERE x.session_id=s.id) AS real_count,
+               (SELECT MIN(lap) FROM samples x WHERE x.session_id=s.id) AS first_lap,
+               (SELECT MAX(lap) FROM samples x WHERE x.session_id=s.id) AS last_lap,
+               (SELECT MAX(speed_kmh) FROM samples x WHERE x.session_id=s.id) AS max_speed
+               FROM sessions s ORDER BY s.started_at DESC, s.id DESC LIMIT 300''')]
+
+def lap_times(db,sid):
+    with connect(db) as con:
+        try:
+            rows=[dict(r) for r in con.execute('SELECT lap,lap_time,sector1,sector2,sector3,valid FROM lap_times WHERE session_id=? ORDER BY lap',(sid,))]
+        except sqlite3.OperationalError: rows=[]
+    # Recover historical counted crossings directly from the saved scoring data.
+    # Never invent times for invalid laps or for skipped samples.
+    known={r['lap']:r for r in rows}
+    with connect(db) as con:
+        prev=None
+        for raw in con.execute('SELECT game_json FROM samples WHERE session_id=? ORDER BY id',(sid,)):
+            try:sc=json.loads(raw[0] or '{}').get('scoring',{})
+            except (ValueError,TypeError):continue
+            count=sc.get('completed_laps')
+            if not isinstance(count,int):continue
+            if prev is not None and count>prev:
+                for lap in range(prev+1,count+1):
+                    if lap in known:continue
+                    t=sc.get('last_lap_time') if lap==count else None
+                    t=t if _finite(t) and 0<t<3600 else None
+                    c1,c2=sc.get('last_sector1_cum'),sc.get('last_sector2_cum')
+                    ok=t is not None and _finite(c1) and _finite(c2) and 0<c1<c2<t
+                    known[lap]={'lap':lap,'lap_time':t,'sector1':c1 if ok else None,'sector2':c2-c1 if ok else None,'sector3':t-c2 if ok else None,'valid':int(t is not None),'recovered':True}
+            prev=count
+    rows=sorted(known.values(),key=lambda r:r['lap'])
+    valid=[r for r in rows if r['valid'] and all(isinstance(r[k],(int,float)) and r[k]>0 for k in ('lap_time','sector1','sector2','sector3'))]
+    ideal={k:min((r[k] for r in valid),default=None) for k in ('sector1','sector2','sector3')}
+    ideal_time=sum(ideal.values()) if all(v is not None for v in ideal.values()) else None
+    best=min((r['lap_time'] for r in rows if r['valid'] and _finite(r['lap_time']) and r['lap_time']>0),default=None)
+    return {'rows':rows,'ideal':ideal,'ideal_time':ideal_time,'best_lap':best,'potential_gain':(best-ideal_time) if best is not None and ideal_time is not None else None}
+
+def aggregate(db, sid):
+    if not db.exists(): return None
+    with connect(db) as con:
+        s=con.execute('SELECT * FROM sessions WHERE id=?',(sid,)).fetchone()
+        if s is None:return None
+        laps=defaultdict(lambda: {'n':0,'speed_max':None,'speed_sum':0,'fuel_start':None,'fuel_end':None,'elapsed_start':None,'elapsed_end':None,'track_temp_sum':0,'track_temp_n':0,'track_temp_max':None,'ambient_temp_sum':0,'ambient_temp_n':0,'track_length_m':None,'energy_start':None,'energy_end':None,'downforce_sum':0,'downforce_n':0,'downforce_max':None,'g_min':None,'g_max':None,'wheels':{},'abs':0,'tc':0,'brake_input_sum':0,'throttle_sum':0})
+        columns=('FL','FR','RL','RR')
+        # Streaming cursor: no unbounded sample list in RAM.
+        total=0
+        for row in con.execute('SELECT lap,elapsed,speed_kmh,fuel_l,wheels_json,abs_active,tc_active,brake,throttle,game_json FROM samples WHERE session_id=? ORDER BY id',(sid,)):
+            try: game=json.loads(row['game_json'] or '{}')
+            except (ValueError, TypeError):game={}
+            completed=(game.get('scoring') or {}).get('completed_laps')
+            lap=completed+1 if isinstance(completed,int) and completed>=0 else int(row['lap'] or 0)
+            if lap<0: continue
+            a=laps[lap]; a['n']+=1; total+=1
+            speed=row['speed_kmh']
+            if speed is not None:
+                a['speed_max']=max(a['speed_max'] or speed,speed);a['speed_sum']+=speed
+            f=row['fuel_l']
+            if f is not None:
+                if a['fuel_start'] is None:a['fuel_start']=f
+                a['fuel_end']=f
+            et=row['elapsed']
+            if et is not None:
+                if a['elapsed_start'] is None:a['elapsed_start']=et
+                a['elapsed_end']=et
+            for key in ('water_temp_c','oil_temp_c','g_lateral','g_longitudinal','g_vertical','front_downforce_n','rear_downforce_n','tyre_load_n','front_ride_height_m','rear_ride_height_m'):
+                v=game.get(key)
+                if not _finite(v):continue
+                if key.endswith('temp_c') and not 0<v<250:continue
+                if key.startswith('g_') and abs(v)>20:continue
+                if key.endswith('height_m'):v*=1000
+                slot=a.setdefault('extra',{}).setdefault(key,{'sum':0,'n':0,'min':v,'max':v,'last':v})
+                slot['sum']+=v;slot['n']+=1;slot['min']=min(slot['min'],v);slot['max']=max(slot['max'],v);slot['last']=v
+            energy=game.get('virtual_energy')
+            if isinstance(energy,(int,float)) and 0<=energy<=1:
+                if a['energy_start'] is None:a['energy_start']=energy*100
+                a['energy_end']=energy*100
+            aero=game.get('downforce_n')
+            if isinstance(aero,(int,float)) and 0<=aero<1000000:
+                a['downforce_sum']+=aero;a['downforce_n']+=1
+                a['downforce_max']=max(a['downforce_max'] or aero,aero)
+            g=game.get('g_total')
+            if isinstance(g,(int,float)) and 0<=g<20:
+                a['g_min']=min(a['g_min'] if a['g_min'] is not None else g,g)
+                a['g_max']=max(a['g_max'] if a['g_max'] is not None else g,g)
+            amb=game.get('ambient_temp_c')
+            if isinstance(amb,(int,float)) and -60<amb<100:
+                a['ambient_temp_sum']+=amb;a['ambient_temp_n']+=1
+            temp=game.get('track_temp_c')
+            if isinstance(temp,(int,float)) and -50<temp<100:
+                a['track_temp_sum']+=temp;a['track_temp_n']+=1
+                a['track_temp_max']=max(a['track_temp_max'] if a['track_temp_max'] is not None else temp,temp)
+            if isinstance(game.get('track_length_m'),(int,float)) and game['track_length_m']>0:a['track_length_m']=game['track_length_m']
+            a['abs']+=row['abs_active'] or 0
+            a['tc']+=row['tc_active'] or 0
+            a['brake_input_sum']+=row['brake'] or 0
+            a['throttle_sum']+=row['throttle'] or 0
+            try: w=json.loads(row['wheels_json'] or '{}')
+            except (ValueError, TypeError):w={}
+            for wheel in columns:
+                d=w.get(wheel) or {}
+                stat=a['wheels'].setdefault(wheel,{})
+                for key in ('carcass_c','brake_c','pressure_kpa','wear_fraction','optimal_c'):
+                    val=d.get(key)
+                    if isinstance(val,(float,int)) and math.isfinite(val) and ((-20 <= val <= 180) if key=='carcass_c' else (0 <= val <= 1500) if key=='brake_c' else (50 <= val <= 450) if key=='pressure_kpa' else (0 <= val <= 1) if key=='wear_fraction' else (0 <= val <= 180)):
+                        slot=stat.setdefault(key,{'sum':0.0,'n':0,'max':None,'last':None})
+                        slot['sum']+=val;slot['n']+=1;slot['max']=max(slot['max'] if slot['max'] is not None else val,val);slot['last']=val
+        result=[]
+        for lap,a in sorted(laps.items()):
+            n=a['n'] or 1
+            ww={wheel:{key:{'avg':round(st['sum']/st['n'],2),'max':round(st['max'],2),'last':round(st['last'],2)} for key,st in stats.items() if st['n']} for wheel,stats in a['wheels'].items()}
+            result.append({'lap':lap,'samples':n,'max_speed':round(a['speed_max'],1) if a['speed_max'] is not None else None,
+                'avg_speed':round(a['speed_sum']/n,1),'fuel_start':a['fuel_start'],'fuel_end':a['fuel_end'],'fuel_used':round(max(0,a['fuel_start']-a['fuel_end']),3) if a['fuel_start'] is not None and a['fuel_end'] is not None else None,'energy_start':a['energy_start'],'energy_end':a['energy_end'],'energy_used_pct':round(max(0,a['energy_start']-a['energy_end']),2) if a['energy_start'] is not None and a['energy_end'] is not None else None,'downforce_avg_n':round(a['downforce_sum']/a['downforce_n'],1) if a['downforce_n'] else None,'downforce_max_n':a['downforce_max'],'g_min':a['g_min'],'g_max':a['g_max'],
+                'elapsed_start':a['elapsed_start'],'elapsed_end':a['elapsed_end'], 'track_temp_avg':round(a['track_temp_sum']/a['track_temp_n'],1) if a['track_temp_n'] else None, 'track_temp_max':a['track_temp_max'],'ambient_temp_avg':round(a['ambient_temp_sum']/a['ambient_temp_n'],1) if a['ambient_temp_n'] else None, 'track_length_m':a['track_length_m'],
+                'abs_pct':round(100*a['abs']/n,1),'tc_pct':round(100*a['tc']/n,1),
+                'brake_pct':round(100*a['brake_input_sum']/n,1),'throttle_pct':round(100*a['throttle_sum']/n,1), 'wheels':ww,'extra':{k:{'avg':round(v['sum']/v['n'],3),'min':round(v['min'],3),'max':round(v['max'],3),'last':round(v['last'],3)} for k,v in a.get('extra',{}).items()}})
+        return {'session':dict(s),'total_samples':total,'laps':result,'lap_times':lap_times(db,sid),
+                'note':'Setores oficiais disponíveis nas novas sessões gravadas com v0.3.'}
+
+def setup_rows(db, sid):
+    with connect(db) as con:
+        return [dict(x) for x in con.execute('SELECT * FROM setup_changes WHERE session_id=? ORDER BY lap,id',(sid,))]
+
+def _finite(value):
+    return isinstance(value,(int,float)) and not isinstance(value,bool) and math.isfinite(value)
+
+def track_lap(db, sid, lap):
+    points=[]
+    with connect(db) as con:
+        cursor=con.execute('SELECT lap,elapsed,speed_kmh,throttle,brake,fuel_l,game_json,wheels_json FROM samples WHERE session_id=? AND lap IN (?,?) ORDER BY id',(sid,lap,lap-1))
+        for row in cursor:
+            try:game=json.loads(row['game_json'] or '{}');wheels=json.loads(row['wheels_json'] or '{}')
+            except (ValueError,TypeError):continue
+            pos=game.get('position_m') or {};x,z=pos.get('x'),pos.get('z')
+            if not (_finite(x) and _finite(z)) or abs(x)>1e7 or abs(z)>1e7:continue
+            sc=game.get('scoring') or {}
+            completed=sc.get('completed_laps')
+            if (completed+1 if isinstance(completed,int) and completed>=0 else row['lap'])!=lap:continue
+            def avg(key):
+                vals=[w.get(key) for w in wheels.values() if isinstance(w,dict)]
+                vals=[v for v in vals if _finite(v)]
+                return round(sum(vals)/len(vals),3) if vals else None
+            susp=avg('suspension_deflection_m')
+            points.append({'x':round(x,2),'z':round(z,2),'t':row['elapsed'],'speed':row['speed_kmh'],
+                'brake':row['brake'],'throttle':row['throttle'],'lap_distance_m':sc.get('lap_distance_m'),
+                'sector_live':sc.get('sector'),'camber_deg':avg('camber_live_deg'),
+                'suspension_mm':round(susp*1000,2) if susp is not None else None,
+                'fuel_l':row['fuel_l'],'virtual_energy':game.get('virtual_energy'),
+                'track_temp_c':game.get('track_temp_c'),'ambient_temp_c':game.get('ambient_temp_c'),
+                'rain_intensity':game.get('rain_intensity'),'track_wetness':game.get('track_wetness'),
+                'track_grip_level':game.get('track_grip_level'),'cloud_coverage':game.get('cloud_coverage')})
+    if len(points)>2400:
+        step=math.ceil(len(points)/2400)
+        points=points[::step]+([points[-1]] if (len(points)-1)%step else [])
+    # Sector assignment follows the scoring sector if available (1, 2, 0->3).
+    # If not available, segments are approximate thirds of sampled lap distance.
+    valid_sectors=sum(1 for a in points if a.get('sector_live') in (0,1,2))
+    source='scoring' if points and valid_sectors>=len(points)*.8 else 'aproximado'
+    for i,point in enumerate(points):
+        if source=='scoring':point['sector']=3 if point['sector_live']==0 else point['sector_live']
+        else:point['sector']=min(3,1+int(i*3/max(1,len(points))))
+    return {'lap':lap,'points':points,'sector_source':source,
+       'samples_with_coordinates':len(points),'note':'Posição X/Z publicada pelo LMU; setores conforme scoring ou aproximação por trecho. Volta ideal teórica é união de setores de voltas reais.'}
+
+def ideal_track(db,sid):
+    lt=lap_times(db,sid)
+    chosen={}
+    valid=[r for r in lt['rows'] if r['valid'] and all(_finite(r.get(k)) and r[k]>0 for k in ('sector1','sector2','sector3'))]
+    for sector in (1,2,3):
+        key='sector'+str(sector)
+        if valid:chosen[sector]=min(valid,key=lambda x:x[key])['lap']
+    chunks=[];sector_laps={}
+    for sector,lap in chosen.items():
+        trace=track_lap(db,sid,lap)
+        part=[dict(p) for p in trace['points'] if p['sector']==sector]
+        if part:chunks.extend(part);sector_laps[sector]=lap
+    return {'points':chunks,'sector_laps':sector_laps,'ideal_time':lt['ideal_time'],
+        'note':'Volta ideal TEÓRICA: combina trechos gravados de voltas diferentes; não constitui uma volta física contínua.'}
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt,*args):pass
+    def respond(self, code, content, content_type='application/json; charset=utf-8'):
+        """The browser may disconnect while a large session is being processed.
+
+        A disconnected client is NOT a database failure. Never attempt to send
+        an HTTP 500 on a socket already closed by the browser or antivirus.
+        """
+        out=content.encode('utf-8') if isinstance(content,str) else content
+        try:
+            self.send_response(code)
+            self.send_header('Content-Type',content_type)
+            self.send_header('Cache-Control','no-store')
+            self.send_header('Content-Length',str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+            return True
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError, TimeoutError):
+            # WinError 10053/10054 and broken pipes are routine when tabs reload
+            # or a browser cancels an older session request.
+            return False
+    def do_POST(self):
+        path=urlparse(self.path).path
+        try:
+            size=int(self.headers.get('Content-Length','0'))
+            if size>262144:return self.respond(413,'{"error":"Dados muito grandes"}')
+            data=json.loads(self.rfile.read(size) or b'{}')
+            if path=='/api/clear':
+                if data.get('confirm')!='LIMPAR':return self.respond(400,'{"error":"Confirmação necessária"}')
+                with sqlite3.connect(self.server.db,timeout=30) as con:
+                    con.execute('BEGIN IMMEDIATE')
+                    for table in ('samples','lap_times','session_flags','setup_changes','setup_snapshots','imported_setups','sessions'):
+                        con.execute('DELETE FROM '+table)
+                return self.respond(200,'{"ok":true}')
+            sid=int(data.get('id',0))
+            if sid<=0:return self.respond(400,'{"error":"ID inválido"}')
+            with sqlite3.connect(self.server.db,timeout=10) as con:
+                if not con.execute('SELECT 1 FROM sessions WHERE id=?',(sid,)).fetchone():
+                    return self.respond(404,'{"error":"Sessão não encontrada"}')
+                if path=='/api/setup/import':
+                    settings=parse_svm(str(data.get('raw','')))
+                    ids=data.get('ids',[sid])
+                    for target in ids:
+                        target=int(target)
+                        if not con.execute('SELECT 1 FROM sessions WHERE id=?',(target,)).fetchone(): raise ValueError('Sessão inexistente')
+                        con.execute('INSERT INTO imported_setups(session_id,filename,settings_json) VALUES(?,?,?) ON CONFLICT(session_id) DO UPDATE SET filename=excluded.filename,settings_json=excluded.settings_json,imported_at=CURRENT_TIMESTAMP',(target,str(data.get('filename','setup.svm'))[:200],json.dumps(settings,ensure_ascii=False)))
+                elif path=='/api/setup':
+                    lap=int(data.get('lap',0)); part=str(data.get('part','')).strip()[:90]
+                    unit=str(data.get('unit','')).strip()[:20]; note=str(data.get('note','')).strip()[:300]
+                    new=float(data.get('new_value')); old=data.get('old_value')
+                    old=float(old) if old not in ('',None) else None
+                    if not part or not math.isfinite(new) or (old is not None and not math.isfinite(old)) or lap<0 or lap>99999:raise ValueError('Dados de regulagem inválidos')
+                    # Infer the previous value only when registered for the same component.
+                    if old is None:
+                        prev=con.execute('SELECT new_value FROM setup_changes WHERE session_id=? AND part=? ORDER BY lap DESC,id DESC LIMIT 1',(sid,part)).fetchone()
+                        old=prev[0] if prev else None
+                    con.execute('INSERT INTO setup_changes(session_id,lap,part,old_value,new_value,unit,note) VALUES(?,?,?,?,?,?,?)',(sid,lap,part,old,new,unit,note))
+                elif path=='/api/setup/delete':
+                    change_id=int(data.get('change_id',0))
+                    con.execute('DELETE FROM setup_changes WHERE id=? AND session_id=?',(change_id,sid))
+                elif path=='/api/favorite':
+                    favorite=1 if data.get('favorite') else 0
+                    con.execute('INSERT INTO session_flags(session_id,favorite) VALUES(?,?) ON CONFLICT(session_id) DO UPDATE SET favorite=excluded.favorite',(sid,favorite))
+                elif path=='/api/delete':
+                    # Apenas sessão e amostras relacionadas, nunca apaga outros registros.
+                    con.execute('DELETE FROM samples WHERE session_id=?',(sid,))
+                    try:con.execute('DELETE FROM lap_times WHERE session_id=?',(sid,))
+                    except sqlite3.OperationalError:pass
+                    con.execute('DELETE FROM session_flags WHERE session_id=?',(sid,))
+                    con.execute('DELETE FROM setup_changes WHERE session_id=?',(sid,))
+                    con.execute('DELETE FROM setup_snapshots WHERE session_id=?',(sid,))
+                    con.execute('DELETE FROM imported_setups WHERE session_id=?',(sid,))
+                    con.execute('DELETE FROM sessions WHERE id=?',(sid,))
+                else:return self.respond(404,'{"error":"Rota não encontrada"}')
+            return self.respond(200,'{"ok":true}')
+        except (ValueError,TypeError,sqlite3.Error,json.JSONDecodeError) as e:
+            return self.respond(400,json.dumps({'error':str(e)}))
+    def do_GET(self):
+        path=urlparse(self.path).path
+        try:
+            if path in ('/','/index.html'):
+                return self.respond(200,HTML,'text/html; charset=utf-8')
+            if path=='/api/sessions':
+                return self.respond(200,json.dumps({'sessions':sql_sessions(self.server.db),'db_exists':self.server.db.exists()},ensure_ascii=False))
+            if path=='/api/setup':
+                q=parse_qs(urlparse(self.path).query)
+                sid=int(q.get('id',['0'])[0]);return self.respond(200,json.dumps({'changes':setup_rows(self.server.db,sid)}))
+            if path=='/api/setup/import':
+                sid=int(parse_qs(urlparse(self.path).query).get('id',['0'])[0])
+                with connect(self.server.db) as con:
+                    row=con.execute('SELECT * FROM imported_setups WHERE session_id=?',(sid,)).fetchone()
+                return self.respond(200,json.dumps(dict(row) if row else {},ensure_ascii=False))
+            if path=='/api/setup/snapshots':
+                q=parse_qs(urlparse(self.path).query);sid=int(q.get('id',['0'])[0]);
+                with connect(self.server.db) as con:
+                    rows=[dict(x) for x in con.execute('SELECT lap,captured_at,endpoint,settings_json FROM setup_snapshots WHERE session_id=? ORDER BY id DESC LIMIT 40',(sid,))]
+                return self.respond(200,json.dumps({'snapshots':[dict(r,settings=json.loads(r.pop('settings_json'))) for r in rows]},ensure_ascii=False))
+            if path=='/api/track/ideal':
+                q=parse_qs(urlparse(self.path).query);sid=int(q.get('id',['0'])[0]);return self.respond(200,json.dumps(ideal_track(self.server.db,sid)))
+            if path=='/api/track':
+                q=parse_qs(urlparse(self.path).query)
+                sid=int(q.get('id',['0'])[0]);lap=int(q.get('lap',['0'])[0]);
+                if sid<=0 or lap<0:return self.respond(400,'{"error":"Parâmetros inválidos"}')
+                return self.respond(200,json.dumps(track_lap(self.server.db,sid,lap)))
+            if path=='/api/detail':
+                raw=parse_qs(urlparse(self.path).query).get('id',[''])[0]
+                try: sid=int(raw)
+                except ValueError:return self.respond(400,json.dumps({'error':'ID inválido'}))
+                data=aggregate(self.server.db,sid)
+                return self.respond(200 if data else 404,json.dumps(data or {'error':'Sessão não encontrada'},ensure_ascii=False))
+            return self.respond(404,json.dumps({'error':'Rota não encontrada'}))
+        except sqlite3.Error as e:
+            logging.exception('Falha real ao consultar SQLite em %s',path)
+            return self.respond(500,json.dumps({'error':'Falha ao ler SQLite: '+str(e)},ensure_ascii=False))
+        except Exception as e:
+            logging.exception('Falha inesperada ao atender %s',path)
+            return self.respond(500,json.dumps({'error':'Falha interna no dashboard; confira o terminal.'},ensure_ascii=False))
+
+def main():
+    ap=argparse.ArgumentParser();ap.add_argument('--db',type=Path,default=DEFAULT_DB);ap.add_argument('--port',type=int,default=8765);ap.add_argument('--no-browser',action='store_true',help='Não abre navegador automaticamente')
+    args=ap.parse_args();ensure_db(args.db);server=ThreadingHTTPServer(('127.0.0.1',args.port),Handler);server.db=args.db.resolve()
+    url=f'http://127.0.0.1:{args.port}'
+    print(f'Wolf Telemetry Dashboard Etapa A | Banco: {server.db}\nAbra: {url}\nCtrl+C encerra o painel')
+    try:
+        if not args.no_browser:webbrowser.open(url)
+        server.serve_forever()
+    except KeyboardInterrupt:pass
+    finally:server.server_close()
+if __name__=='__main__':main()
