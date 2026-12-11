@@ -44,7 +44,7 @@ def n(x):
 
 def game_running():
  if sys.platform!='win32':return False
- p=subprocess.run(['tasklist','/FI','IMAGENAME eq Le Mans Ultimate.exe','/FO','CSV','/NH'],capture_output=True,text=True,errors='replace',timeout=4)
+ p=subprocess.run(['tasklist','/FI','IMAGENAME eq Le Mans Ultimate.exe','/FO','CSV','/NH'],capture_output=True,text=True,errors='replace',timeout=4,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
  return 'Le Mans Ultimate.exe' in p.stdout
 
 class LiveReader:
