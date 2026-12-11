@@ -12,7 +12,7 @@
 3. Use uma pasta gravável para o executável. Na primeira execução, se houver um banco em `data` na pasta da instalação acima do executável, ele será reutilizado; caso contrário, o banco fica em `data/wolf_telemetry.db` ao lado do executável. O banco nunca é embutido no executável.
 4. O Windows precisa do Microsoft Edge WebView2 Runtime, normalmente já disponível em versões atuais do Windows 10 e 11.
 
-A imagem da marca derivada do wordmark existente no painel está em `assets/wolf_telemetry.svg`; o build gera os arquivos PNG e ICO usados pelo aplicativo. Os launchers antigos `INICIAR_DASHBOARD.bat` e `INICIAR_GRAVADOR.bat` foram substituídos pelos controles do aplicativo. Os scripts de inicialização automática no login do Windows continuam disponíveis; se estiverem ativos, o painel informa que o gravador é gerenciado por eles e evita iniciar uma cópia duplicada.
+A imagem da marca original está em `assets/Wolf Telemetry HUD Emblem.png`; o build gera os arquivos PNG e ICO usados pelo aplicativo a partir dela. Os launchers antigos `INICIAR_DASHBOARD.bat` e `INICIAR_GRAVADOR.bat` foram substituídos pelos controles do aplicativo. Os scripts de inicialização automática no login do Windows continuam disponíveis; se estiverem ativos, o painel informa que o gravador é gerenciado por eles e evita iniciar uma cópia duplicada.
 
 ## Alterações
 - Gráficos com tooltip por ponto; tempo de volta formatado `m:ss.mmm`; melhor volta roxa no gráfico e na tabela.
