@@ -13,7 +13,7 @@ if errorlevel 1 goto failed
 if errorlevel 1 goto failed
 ".venv\Scripts\python.exe" generate_icon.py
 if errorlevel 1 goto failed
-".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onefile --windowed --name WolfTelemetry --icon "assets\wolf_telemetry.ico" --add-data "dashboard.html;." --hidden-import wolf --collect-all webview desktop_app.py
+".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onefile --windowed --name WolfTelemetry --icon "assets\wolf_telemetry.ico" --add-data "dashboard.html;." --add-data "dynamics.html;." --add-data "overlays.html;." --hidden-import wolf --collect-all webview desktop_app.py
 if errorlevel 1 goto failed
 
 echo.

@@ -1,0 +1,568 @@
+<style>
+#overlayPage .hudGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(225px,1fr));gap:14px}
+#overlayPage article{border:1px solid #30485d;border-radius:14px;background:#112236;padding:13px}
+#overlayPage article:has(> label > input:checked){border-color:#31c8ab;background:#112c37}
+#overlayPage label,.hudBar{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.hudBar{flex-wrap:wrap;margin:18px 0}
+#overlayPage :is(input[type=checkbox],.hudPalette input[type=radio]){appearance:none;width:36px;height:20px;border-radius:15px;background:#445467;cursor:pointer;padding:3px;border:0}
+#overlayPage :is(input[type=checkbox],.hudPalette input[type=radio]):before{display:block;content:'';height:14px;width:14px;border-radius:50%;background:white}
+#overlayPage :is(input[type=checkbox],.hudPalette input[type=radio]):checked{background:#109e84}
+#overlayPage input:checked:before{transform:translateX(16px)}
+#overlayPage input[type=range]{width:45%;padding:0;accent-color:#30d8b6}
+#overlayPage article{display:flex;flex-direction:column}
+#overlayPage .hudConfigure{margin-top:auto;width:100%;border:1px solid #507592;background:#172e43;color:#deefff;display:flex;gap:8px;align-items:center;justify-content:center}
+#overlayPage .hudConfigure:hover,#overlayPage .hudConfigure:focus-visible{border-color:#36e1b5;background:#194242}
+#overlayPage .hudTools,#hudDialog{background:#102133;border:1px solid #324e65;border-radius:15px;padding:16px;color:#edf6ff}
+#overlayPage .hudTools{margin-bottom:16px}
+#overlayPage .hudBar{margin:0;justify-content:flex-start;flex-wrap:wrap;gap:8px}
+#overlayPage .hudGroup{display:flex;gap:8px;flex-wrap:wrap}
+#overlayPage .hudGroup:last-child{margin-left:auto}
+#overlayPage #hudCount{padding:5px 10px;border-radius:16px;background:#153e40;color:#61e8cc;font-size:13px}
+#overlayPage #hudLock,#overlayPage #hudApply{background:#36dcb6;border:1px solid #36dcb6;color:#06231f;font-weight:700}
+#overlayPage #hudSearch{flex:1;min-width:120px}
+#overlayPage #hudStatus{font-size:13px;color:#abbed0;margin:10px 0 14px}
+#overlayPage .hudFilters{border-top:1px solid #30485d;padding-top:14px}
+#overlayPage .hudTitle{margin-bottom:14px;gap:14px}
+#overlayPage .hudTitle h1{margin:0}
+#overlayPage .hudGrid{grid-template-columns:repeat(auto-fit,minmax(min(225px,100%),1fr))}
+#hudDialog{width:min(460px,94vw);max-height:90vh;box-sizing:border-box;box-shadow:0 22px 70px #0009;overflow:hidden}
+#hudDialog::backdrop{background:#030a14bf;backdrop-filter:blur(3px)}
+#hudDialog form{display:flex;flex-direction:column;max-height:calc(90vh - 36px);margin:0}
+#hudDialog header,#hudDialog footer{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#hudDialog h2{margin:0;font-size:19px}
+#hudDialog footer{justify-content:flex-end;padding-top:14px;border-top:1px solid #324e65}
+#hudDialog #hudFields{overflow:auto;padding:0 10px 12px 0;margin-top:12px}
+#hudDialog label{font-size:14px;margin:9px 0}
+#hudDialog small{color:#aac0d3;line-height:1.5}
+#hudDialog output{width:45px;text-align:right}
+#hudDialog fieldset{background:#0d1b2b}
+#hudDialog legend{color:#5be5c8;padding:0 6px}
+@media(max-width:850px){#overlayPage .hudGroup:last-child{margin-left:0}#overlayPage .hudTools{padding:12px}}
+.hudDemo{display:grid;place-content:center;text-align:center;white-space:pre;height:88px;background:#081523;border-radius:9px;color:#50e2bd;font:bold 20px/1.4 Consolas;margin-bottom:10px}
+#overlayPage p{line-height:1.5}
+#overlayPage article p{font-size:13px;min-height:40px;margin:6px 0}
+#hudDialog header{cursor:move;touch-action:none;user-select:none}
+#hudDialog header h2:before{content:'⠿';color:#86abc7;margin-right:9px}
+#hudVehicle{background:#0b1928;border:1px solid #34506a;border-radius:10px;padding:12px;margin:0 0 12px}
+#hudVehicle strong,#hudVehicle small{display:block;overflow-wrap:anywhere}
+#hudVehicle strong{color:#52e3c1;margin:4px 0}
+#hudDialog .rpmRow{display:grid;grid-template-columns:55px minmax(40px,1fr) 78px 52px;gap:5px}
+#hudDialog .rpmRow input{width:100%;min-width:0;margin:0;padding:5px;box-sizing:border-box}
+#hudDialog .rpmRow output{color:#52e3c1}
+#hudDialog [hidden]{display:none!important}
+#hudDialog .traceRow{display:flex;align-items:center;gap:5px;border-bottom:1px solid #30485d;padding:4px 0}
+#hudDialog .traceRow label{flex:1;margin:0;font-size:13px}
+#hudDialog .traceRow button{padding:4px 9px}
+#hudDialog .traceRow span{color:#90abc4;cursor:grab}
+#hudDialog .traceRow.dragOver{border-top:2px solid #36dcb6}
+#hudDialog .discRow{display:grid;grid-template-columns:1fr 190px 44px;align-items:center;gap:6px;font-size:13px;margin:9px 0}
+#hudDialog .discRow div{display:flex;align-items:center;justify-content:center;gap:4px;white-space:nowrap}
+#hudDialog .discRow input[type=number]{width:67px;min-width:0;padding:6px 4px;box-sizing:border-box;text-align:center}
+@media(max-width:420px){#hudDialog .discRow{grid-template-columns:1fr 44px}#hudDialog .discRow span{grid-column:1/-1}}
+#hudDialog .heatRow{display:grid;grid-template-columns:minmax(72px,1fr) 70px 70px 44px;gap:8px;align-items:center;text-align:center;border-bottom:1px solid #284052;padding:5px 0;font-size:13px}
+#hudDialog .heatRow>span:first-child{text-align:left}
+#hudDialog .heatRow input{width:100%;min-width:0;padding:6px 2px;text-align:center;box-sizing:border-box}
+#hudDialog .heatHead{color:#87daca;font-size:12px;font-weight:600}
+#hudDialog .heatRow .edge{color:#88a1b9}
+@media(max-width:390px){#hudDialog .heatRow{grid-template-columns:1fr 54px 54px 35px;gap:3px}}
+#overlayPage :is(input[type=checkbox],.hudPalette input[type=radio]){touch-action:none;flex:none;box-sizing:border-box}
+#overlayPage input[type=checkbox]::before{transition:transform .12s}
+#overlayPage input[type=checkbox].sliding::before{transition:none;transform:translateX(var(--offset))}
+#hudDialog .switchGroup{border:1px solid #34506a;border-radius:10px;margin:12px 0;padding:4px 12px}
+.hudSwatch{display:flex;gap:3px;margin-left:auto}
+.hudSwatch i{width:12px;height:12px;border-radius:4px}
+#hudFilter{display:flex;gap:4px;flex-wrap:wrap}
+#hudFilter button[aria-pressed=true]{background:#16463f;color:#77f8d7;border-color:#36dcb6}
+</style>
+<script>
+const hudCatalog={
+ gear:['Marcha','5   209 km/h\n━━━━━━━────','Modelo, velocidade e aviso de troca por porcentagem.'],
+ pedals:['Pedais','F  ▰▰▱▱▱  40\nA  ▰▰▰▰▱  80','Freio e acelerador em porcentagem.'],
+ wheel:['Volante','◴  +26°','Ângulo, TC, ABS e alerta de perda de aderência.'],
+ trace:['Histórico dos pedais','▁▂▅▇▇▅▁▁▁▂▆▇','Até 11 sinais em ordem personalizada, de 2 a 60 segundos.'],
+ lift:['Lift and coast','▪ ▪ ▪ ▪ ▪ ▪ ▪ ▪\nROLANDO','Indica rolagem sem pedais e atuação de TC e ABS.'],
+ delta:['Delta de volta','+3.3 km/h','Tempo e velocidade contra a melhor volta da sessão ou do histórico.'],
+ brakes:['Discos de freio','432°  439°\n379°  386°','Temperatura, tendência, média e pico por disco.'],
+ tyres:['Pneus','88°  93°\n84°  89°','Composto, temperatura e modo avançado por roda.'],
+ engine:['Temperaturas do motor','ÓLEO 104°\nÁGUA  89°','Aquecimento e resfriamento por volta do óleo e da água.'],
+ damage:['Integridade','Aero   100%\nPneus   90%','Aero, lataria, suspensão e pneus. Requer REST para dados completos.'],
+ weather:['Tempo','22° 21° 20° 19°\n10% 20% 45% 60%','Previsão, temperatura da pista, umidade e aderência.'],
+ fuel:['Combustível','7,54 L/v  9,17% EV\nAbastecer 18,4 L','Consumo, energia virtual e abastecimento estimado até a chegada.']
+}
+let hudConfig, hudSaving=Promise.resolve()
+const hudSignals={abs:'Ativação do ABS',tc:'Ativação do TC',brake:'Freio',throttle:'Acelerador',slip:'Patinagem',lock:'Travamento',clutch:'Embreagem',ffb:'FFB',steer:'Direção',speed:'Velocidade',balance:'Diferença de ângulo de deriva'}
+const discPalettes={
+ 'Wolf':['#378bff','#55dfcd','#79e552','#ffb342','#f13949'],
+ 'Alto contraste':['#084594','#6baed6','#ffffbf','#fc8d59','#a50026'],
+ 'Noturna':['#143b85','#116679','#176344','#965316','#941f3c']
+}
+const discZones=['cold','warm','ideal','hot','over']
+const discLimits=['low','ideal_low','ideal_high','high']
+const discDefaults=[250,350,600,690]
+function brakeOptions(item){
+ const temp=(i,copy=false)=>`<input type="number" aria-label="${['Início da faixa de uso','Início da faixa ideal','Fim da faixa ideal','Fim da faixa de uso'][i]} em °C" required min="0" max="2000" data-limit="${i}" ${copy?'':'data-field="'+discLimits[i]+'"'} value="${item[discLimits[i]]}">`
+ const ranges=[`&lt; ${temp(0)}`,`${temp(0,true)} a &lt; ${temp(1)}`,`${temp(1,true)} a ${temp(2)}`,`&gt; ${temp(2,true)} até ${temp(3)}`,`&gt; ${temp(3,true)}`]
+ return `<small>Edite os limites em °C. As faixas vizinhas se ajustam juntas.</small>
+ <fieldset class="switchGroup hudPalette" id="discPreset"><legend>Paleta</legend>
+ ${Object.entries(discPalettes).map(([name,palette])=>`<label>${name}<span class="hudSwatch">${palette.map(c=>`<i style="background:${c}"></i>`).join('')}</span><input type="radio" name="discPalette" value="${name}"></label>`).join('')}
+ <small id="discCustom">Cores personalizadas</small></fieldset>
+ <div style="display:flex;border-radius:8px;overflow:hidden" id="discStrip"></div>
+ ${['Frio','Aquecendo','Ideal','Quente','Acima do limite'].map((title,i)=>`<div class="discRow"><span>${title}</span><div>${ranges[i]}</div><input aria-label="Cor · ${title}" type="color" style="width:44px;height:30px;padding:2px" data-field="${discZones[i]}" value="${item[discZones[i]]}"></div>`).join('')}
+ <small role="alert" id="tempError" style="color:#ff9eab"></small>
+ <button type="button" style="display:block;margin:10px 0" id="discRestore">Restaurar temperaturas de fábrica</button>
+ <small>↑ aquecendo · ↓ esfriando · – estável. Ø é a média ponderada e ▲ é o pico. Ambos incluem até meio segundo após soltar o freio e ficam visíveis até a próxima frenagem.</small>`
+}
+function setupBrakes(fields){
+ const colors=discZones.map(id=>fields.querySelector('[data-field='+id+']'))
+ const inputs=discLimits.map(id=>fields.querySelector('[data-field='+id+']'))
+ const preview=()=>{
+  const [a,b,c,d]=inputs.map(el=>Number(el.value))
+  const ok=a<b&&b<c&&c<d
+  $('tempError').textContent=ok?'':'Use quatro temperaturas em ordem crescente.'
+  inputs[3].setCustomValidity($('tempError').textContent)
+  $('discStrip').innerHTML=colors.map(el=>`<span style="height:14px;flex:1;background:${el.value}"></span>`).join('')
+  const chosen=Object.keys(discPalettes).find(name=>colors.every((el,i)=>discPalettes[name][i]===el.value))
+  for(const radio of $('discPreset').querySelectorAll('input'))radio.checked=radio.value===chosen
+  $('discCustom').hidden=!!chosen
+ }
+ $('discPreset').onchange=e=>{
+  const palette=discPalettes[e.target.value]
+  if(palette){colors.forEach((el,i)=>el.value=palette[i]);preview()}
+ }
+ const limits=fields.querySelectorAll('[data-limit]')
+ for(const el of limits)el.oninput=()=>{
+  for(const other of limits)if(other!==el&&other.dataset.limit===el.dataset.limit)other.value=el.value
+  preview()
+ }
+ $('discRestore').onclick=()=>{
+  for(const el of limits)el.value=discDefaults[el.dataset.limit]
+  preview()
+ }
+ for(const el of colors)el.oninput=preview
+ preview()
+}
+const thermalDefaults={
+ tyres:{cold_end:55,cool_end:69,ready_end:74,ideal_end:85,warm_end:90,cold:'#398bff',cool:'#38d8be',ready:'#c4ea49',ideal:'#57df62',warm:'#e4ab35',hot:'#f24251'},
+ engine:{oil_min:80,oil_max:105,water_min:80,water_max:100,cold:'#61baff',ideal:'#5ce69b',hot:'#ff6374'}
+}
+function thermalOptions(k,item,toggle){
+ const tyre=k==='tyres'
+ const defaults=thermalDefaults[k]
+ const temp=id=>`<input aria-label="${id}" type="number" min="0" max="300" required data-field="${id}" value="${item[id]??defaults[id]}">`
+ const color=(id,name)=>`<input aria-label="Cor de ${name}" type="color" style="width:44px;height:30px;padding:2px" data-field="${id}" value="${item[id]??defaults[id]}">`
+ const zones=tyre?['Muito frio','Frio','Pré-ideal','Ideal','Quente','Muito quente']:['Frio','Ideal','Quente']
+ const limits=Object.keys(defaults).filter(id=>typeof defaults[id]==='number')
+ const colors=Object.keys(defaults).filter(id=>typeof defaults[id]==='string')
+ const trend=item.trend||'both'
+ const tyreTable=`<div class="heatRow heatHead"><span>Faixa</span><span>De (°C)</span><span>Até (°C)</span><span>Cor</span></div>
+ ${colors.map((id,i)=>`<div class="heatRow"><span>${zones[i]}</span>
+ ${i?`<input type="number" required min="1" max="301" aria-label="Início · ${zones[i]}" data-start="${i-1}">`:'<span class="edge">—</span>'}
+ ${i<5?temp(limits[i]):'<span class="edge">—</span>'}
+ ${color(id,zones[i])}</div>`).join('')}
+ <small>As faixas vizinhas se ajustam juntas. O traço indica que não há limite nessa direção.</small>`
+ return `<fieldset style="border:1px solid #34506a;border-radius:10px"><legend>Mostrar tendências</legend>
+ <label>Tempo real (°C/s)<input type="checkbox" id="liveTrend" ${['both','second'].includes(trend)?'checked':''}></label>
+ <label>Última volta completa<input type="checkbox" id="lapTrend" ${['both','lap'].includes(trend)?'checked':''}></label>
+ <small id="trendHint"></small></fieldset>
+ <div id="lapThermal"><small>Para a última volta, o Wolf compara duas passagens seguidas pela linha de chegada. Até lá, mostra —.</small>
+ <label>Estável até (± °C por volta)<input style="width:82px" type="number" min="0" max="5" step="0.1" required data-field="stable" value="${item.stable??0.2}"></label></div>
+ ${tyre?tyreTable:`<div class="heatRow heatHead"><span>Faixa ideal</span><span>De (°C)</span><span>Até (°C)</span><span></span></div>
+ ${[['oil','Óleo'],['water','Água']].map(([id,name])=>`<div class="heatRow"><span>${name}</span>${temp(id+'_min')}${temp(id+'_max')}</div>`).join('')}
+ ${colors.map((id,i)=>`<label>${['Abaixo da faixa','Na faixa ideal','Acima da faixa'][i]}${color(id,zones[i])}</label>`).join('')}`}
+ <small id="thermalError" role="alert" style="color:#ff9eab"></small>
+ <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button type="button" id="resetThermalLimits">Restaurar temperaturas</button><button type="button" id="resetThermalColors">Restaurar cores</button></div>`
+}
+function setupThermal(fields,k){
+ const defaults=thermalDefaults[k]
+ const get=id=>fields.querySelector('[data-field='+id+']')
+ const starts=fields.querySelectorAll('[data-start]')
+ function updateTrends(){
+  const live=$('liveTrend').checked,lap=$('lapTrend').checked
+  $('lapThermal').hidden=!lap
+  $('lapThermal').querySelector('input').disabled=!lap
+  $('trendHint').textContent=live||lap?'▲ aquecendo · ▼ esfriando. A temperatura atual permanece visível.':'Só a temperatura atual será exibida.'
+ }
+ $('liveTrend').onchange=$('lapTrend').onchange=updateTrends
+ updateTrends()
+ const inputs=Object.keys(defaults).filter(id=>typeof defaults[id]==='number').map(get)
+ function refresh(){
+  const values=inputs.map(el=>Number(el.value))
+  const valid=values.every((v,i)=>i===0||(k==='engine'&&i===2)||v>values[i-1])
+  const msg=valid?'':'Use limites crescentes em cada faixa.'
+  $('thermalError').textContent=msg
+  inputs[0].setCustomValidity(msg)
+  starts.forEach((el,i)=>{
+   if(document.activeElement!==el)el.value=inputs[i].value===''?'':values[i]+1
+  })
+ }
+ starts.forEach((el,i)=>el.oninput=()=>{
+  inputs[i].value=el.value===''?'':Number(el.value)-1
+  refresh()
+ })
+ for(const input of inputs)input.oninput=refresh
+ for(const [button,type] of [['resetThermalLimits','number'],['resetThermalColors','string']]){
+  $(button).onclick=()=>{
+   for(const [id,value] of Object.entries(defaults))if(typeof value===type)get(id).value=value
+   refresh()
+  }
+ }
+ refresh()
+}
+function panelOptions(k,item){
+ const toggle=(id,name)=>`<label>${name}<input type="checkbox" data-field="${id}" ${item[id]?'checked':''}></label>`
+ const range=(id,name,min,max,suffix)=>`<label>${name}<input type="range" data-field="${id}" data-unit="${suffix}" min="${min}" max="${max}" value="${item[id]}"><output>${item[id]}${suffix}</output></label>`
+ if(k==='gear')return gearOptions(item)
+ if(k==='pedals')return range('width','Largura',150,600,' px')+toggle('vertical','Barras verticais')+'<small>Desative para usar barras horizontais.</small>'
+ if(k==='wheel')return toggle('degrees','Mostrar graus')+toggle('alerts','Alertas de TC, ABS e aderência')+range('span','Rotação reserva',90,2160,'°')+'<small>Usada apenas quando o LMU e a garagem não informam a rotação total.</small>'+'<small>SLIP indica uma estimativa pelas rodas. Desative os dois controles para ver apenas o volante.</small>'
+ if(k==='fuel')return `<fieldset class="switchGroup"><legend>Quando mostrar o painel</legend>
+ ${toggle('near_end','Perto do fim da sessão')}
+ <label>Voltas restantes<input type="number" required min="0.01" step="0.01" style="width:95px" data-field="end_at" value="${item.end_at??3}"></label>
+ ${toggle('low_tank','Pouco combustível no tanque')}
+ <label>Autonomia em voltas<input type="number" required min="0.01" step="0.01" style="width:95px" data-field="tank_at" value="${item.tank_at??3}"></label>
+ <small>Desligue os dois para mostrar sempre na pista. Com ambos ligados, basta atingir um limite. Os limites também valem em edição. Para posicionar o painel antes do aviso, desligue os dois temporariamente. Na garagem, todos ficam ocultos.</small>
+ </fieldset><fieldset class="switchGroup"><legend>Cálculo até a chegada</legend>
+ ${toggle('use_leader','Usar ritmo do líder')}
+ <small id="projectionHint"></small>
+ ${toggle('fuel_only','Mostrar somente combustível')}
+ <small>Sem consumo de energia virtual disponível, o Wolf já oculta esses dados automaticamente.</small>
+ ${toggle('last','Usar a última volta')}
+ <small>Desligado usa a média do LMU ou, se indisponível, até 10 voltas medidas pelo Wolf. A última volta só entra após uma volta completa sem boxes ou abastecimento.</small>
+ <p style="padding:10px;border-left:3px solid #ffbd56;background:#243244;color:#ffe2a9;font-size:13px"><b>Prova por tempo + 1 volta?</b> Coloque 1 em Voltas de segurança para cobrir a volta extra, inclusive se você liderar. O Wolf não soma essa volta automaticamente.</p>
+ <label>Voltas de segurança<input id="reserveText" required placeholder="Ex.: 1/2" style="width:135px;font-size:16px" type="text"></label>
+ <input type="range" aria-label="Voltas de segurança" style="width:100%" min="0" max="5" step="0.25" id="reserveSlider"><input id="reserveValue" type="hidden" data-field="safety">
+ <small>Digite 1/4, 1/2, 1, 2 ou outro valor. O controle deslizante avança em passos de ¼. A reserva vale para combustível e, quando disponível, energia virtual. Zero desativa a reserva.</small></fieldset>
+ <p>Abastecer mostra o total adicional em litros, descontando o tanque atual. A relação L/% EV indica quantos litros são consumidos por ponto percentual de energia.</p>
+ <small>O cálculo inclui a passagem estimada pela chegada. Em P1, ou se faltar o ritmo do líder, o Wolf usa seu próprio ritmo.</small>`
+ if(k==='weather')return `<fieldset class="switchGroup"><legend>Mostrar no painel</legend>
+ ${toggle('now','Condições atuais')}${toggle('forecast','Previsão dos próximos períodos')}
+ ${toggle('air','Temperatura do ar')}${toggle('rain','Chuva e probabilidade')}
+ ${toggle('track','Temperatura da pista')}${toggle('wet','Umidade do traçado')}${toggle('grip','Aderência')}
+ <small id="weatherError" role="alert"></small></fieldset>
+ <small>A previsão usa a API REST. A aderência indica o nível de borracha informado pelo LMU. A umidade representa a água no traçado.</small>`
+ if(k==='tyres')return '<fieldset class="switchGroup"><legend>Visão dos pneus</legend>'+toggle('advanced','Modo avançado')+'<small>Três zonas de superfície, pressão em kPa, carcaça (CARC.) e média da camada interna (INT.). A barra mostra borracha restante. %/v e v indicam consumo por volta e voltas estimadas. O cálculo usa até cinco voltas válidas sem boxes ou saídas de pista.</small></fieldset>'+thermalOptions(k,item,toggle)
+ if(k==='engine')return thermalOptions(k,item,toggle)
+ if(k==='brakes')return toggle('stats','Mostrar média e pico da frenagem')+brakeOptions(item)
+ if(k==='delta')return `<fieldset class="switchGroup"><legend>Mostrar no painel</legend>
+ <label>Velocidade (km/h)<input type="checkbox" id="deltaSpeed" ${item.display!=='time'?'checked':''}></label>
+ <label>Tempo (s)<input type="checkbox" id="deltaTime" ${item.display!=='speed'?'checked':''}></label>
+ <small>Ao desligar a última medida, a outra é ativada.</small></fieldset>
+ <fieldset class="switchGroup"><legend>Referência</legend>
+ <label>Usar melhor volta do histórico<input type="checkbox" id="deltaHistory" ${item.scope==='history'?'checked':''}></label>
+ <small>Desligado usa a melhor volta da sessão.</small></fieldset><small>Voltas válidas na mesma pista e com o mesmo carro. Verde indica ganho, vermelho indica perda e cinza indica empate. O tempo é estimado pela distância. O histórico usa as gravações locais.</small>`
+ if(k!=='trace')return ''
+ const keys=[...new Set([...(item.channels||[]),...Object.keys(hudSignals)])]
+ return range('seconds','Duração',2,60,' s')+range('width','Largura',206,960,' px')+
+ `<small>Arraste as linhas ou use as setas. Marque ao menos um sinal. Patinagem, travamento e deriva são estimativas.</small>
+ <fieldset style="border:1px solid #34506a;border-radius:10px;margin:12px 0"><legend>Filtro de ABS</legend>
+ ${range('abs_ms','Duração mínima',0,300,' ms')}${range('abs_brake','Freio mínimo',0,100,'%')}
+ <small>Vale para todos os overlays. Ambos em zero mostram o sinal bruto. O LMU informa ativação, sem intensidade.</small></fieldset>
+ <small>ABS em pontos amarelos sobre o freio. TC em azul sobre o acelerador. A primeira curva fica na frente.</small>
+ <div id="hudSignals">${keys.map(key=>`<div class="traceRow" draggable="true" data-signal="${key}"><span>⠿</span><label>${hudSignals[key]}<input type="checkbox" ${item.channels?.includes(key)?'checked':''}></label><button type="button" data-step="-1" aria-label="Subir ${hudSignals[key]}">↑</button><button type="button" data-step="1" aria-label="Descer ${hudSignals[key]}">↓</button></div>`).join('')}</div><small role="alert" id="traceError"></small>`
+}
+function gearOptions(item){
+ return `<fieldset style="margin:12px 0;border:1px solid #34506a;border-radius:10px"><legend>Mostrar no painel</legend>
+ ${[['show_speed','Velocidade'],['show_rpm','RPM atual e %'],['show_target','Valor da troca'],['show_bar','Barra de RPM']].map(([field,title])=>`<label>${title}<input type="checkbox" data-field="${field}" ${item[field]?'checked':''}></label>`).join('')}
+ </fieldset><small>Desative os quatro para exibir só o aro da marcha e o nome abreviado do carro.</small>
+ <label id="hudNormal">Troca (% do limite)<input style="width:80px" required type="number" data-field="percent" min="1" max="100" step="0.1" value="${item.percent}"></label>
+ <small id="hudNormalHint">O Wolf recalcula a rotação de troca conforme o limite do carro em uso.</small>
+ <label>Antecipação (p.p.)<input style="width:75px" required type="number" data-field="lead" min="1" max="20" step="0.1" value="${item.lead}"></label>
+ <small>A antecipação se aplica a cada troca. A cor de limite permanece por 0,4 s.</small>
+ ${[['normal','Normal'],['near','Próximo'],['change','Troca · pisca'],['cut','Limite / corte']].map(([key,title])=>`<label>${title}<input type="color" style="width:52px;height:28px;padding:1px" data-field="${key}" value="${item[key]}"></label>`).join('')}`
+}
+function enableSwitchDrag(page){
+ page.onpointerdown=e=>{
+  const el=e.target
+  if(e.button!==0||!e.isPrimary||!el.matches('input[type=checkbox], .hudPalette input[type=radio]'))return
+  const row=el.closest('.traceRow')
+  if(row)row.draggable=false
+  const start=e.clientX,initial=el.checked?16:0
+  el.setPointerCapture(e.pointerId)
+  function clear(){
+   if(row)row.draggable=true
+   el.classList.remove('sliding')
+   el.onpointermove=el.onpointerup=el.onlostpointercapture=null
+  }
+  el.onlostpointercapture=clear
+  el.onpointermove=ev=>{
+   if(el.type!=='checkbox'||Math.abs(ev.clientX-start)<3)return
+   el.classList.add('sliding')
+   el.style.setProperty('--offset',Math.max(0,Math.min(16,initial+ev.clientX-start))+'px')
+  }
+  el.onpointerup=ev=>{
+   clear()
+   const distance=ev.clientX-start
+   if(Math.abs(distance)<4)return
+   const desired=distance>0
+   if(el.checked!==desired && (desired||el.type==='checkbox'))el.click()
+   // Suppress the browser click generated immediately after pointerup.
+   const block=event=>{event.preventDefault();event.stopImmediatePropagation()}
+   el.addEventListener('click',block,{capture:true,once:true})
+   setTimeout(()=>el.removeEventListener('click',block,true),0)
+  }
+ }
+}
+async function showOverlays(){
+ showGuide(false)
+ $('historyPage').hidden=true
+ const page=$('overlayPage')
+ page.hidden=false
+ enableSwitchDrag(page)
+ page.innerHTML=`<div class="hudBar hudTitle"><h1>Overlays</h1><strong id="hudCount"></strong></div>
+ <div class="hudTools">
+ <div class="hudBar"><div class="hudGroup"><button id="hudLock"></button><button id="hudReset">Reposicionar</button></div>
+ <div class="hudGroup"><button id="hudAll">Ativar todos</button><button id="hudNone">Desativar todos</button></div></div>
+ <div class="hudBar" style="margin-top:12px;gap:18px;font-size:13px"><label><input id="hudPin" type="checkbox">Travar posições</label><label><input id="hudPause" type="checkbox">Ocultar ao pausar o jogo</label></div>
+ <p role="status" id="hudStatus"></p>
+ <div class="hudBar hudFilters"><input type="search" aria-label="Buscar overlay" placeholder="Buscar overlay" id="hudSearch"><div id="hudFilter" role="group" aria-label="Filtrar por ativação"><button data-filter="all" aria-pressed="true">Todos</button><button data-filter="on" aria-pressed="false">Ativos</button><button data-filter="off" aria-pressed="false">Inativos</button></div><small class="muted">Prévias simuladas</small></div>
+ </div><div class="hudGrid" id="hudGrid"></div>
+ <dialog id="hudDialog" aria-labelledby="hudHeading"><form id="hudForm">
+ <header><h2 id="hudHeading"></h2><button type="button" id="hudClose" aria-label="Fechar">✕</button></header>
+ <div id="hudFields"></div>
+ <footer><button type="button" id="hudCancel">Cancelar</button><button id="hudApply" type="submit">Salvar alterações</button></footer>
+ </form></dialog>`
+ const api=window.pywebview?.api
+ if(!api){$('hudStatus').textContent='Abra o Wolf para Windows para configurar as janelas.';return}
+ await hudSaving
+ try{hudConfig=await api.hud_settings()}catch{$('hudStatus').textContent='Falha ao carregar configurações.';return}
+ function saveHud(reset=false){
+  const snapshot=JSON.parse(JSON.stringify({...hudConfig,reset}))
+  $('hudStatus').textContent='Salvando…'
+  hudSaving=hudSaving.then(()=>api.hud_settings(snapshot)).then(()=>{
+   $('hudStatus').textContent=snapshot.pinned?'Posições travadas · desative a trava para editar.':snapshot.locked?'Fixos · os cliques passam para o jogo.':'Edição · arraste os painéis pela tela. A posição é salva ao soltar.'
+  }).catch(()=>{$('hudStatus').textContent='Falha ao aplicar. Reabra a aba para conferir.'})
+ }
+ function renderHud(){
+  const entries=Object.entries(hudCatalog)
+  $('hudCount').textContent=entries.filter(([k])=>hudConfig[k].on).length+' / '+entries.length+' ativos'
+  $('hudPin').checked=!!hudConfig.pinned
+  $('hudPause').checked=!!hudConfig.hide_paused
+  $('hudLock').disabled=$('hudReset').disabled=!!hudConfig.pinned
+  $('hudLock').textContent=hudConfig.pinned?'Posições travadas':hudConfig.locked?'Editar posições':'Fixar e jogar'
+  $('hudStatus').textContent=hudConfig.pinned?'Posições travadas · desative a trava para editar.':hudConfig.locked?'Fixos · clique em Editar posições para mover.':'Edição · arraste pela área do painel e solte para salvar.'
+  const filter=$('hudFilter').querySelector('[aria-pressed=true]').dataset.filter
+  const match=entries.filter(([k,[title]])=>title.toLowerCase().includes($('hudSearch').value.toLowerCase())&&(filter==='all'||hudConfig[k].on===(filter==='on')))
+  $('hudGrid').innerHTML=match.map(([k,[title,demo,info]])=>{
+   const item=hudConfig[k]
+   return `<article data-key="${k}"><div class="hudDemo">${demo}</div><label><b>${title}</b><input type="checkbox" ${item.on?'checked':''}></label><p class="muted">${info}</p>
+    <button type="button" class="hudConfigure" aria-haspopup="dialog" aria-label="Configurar ${title}"><span aria-hidden="true">⚙</span> Configurar</button></article>`
+  }).join('')||'Nenhum painel encontrado.'
+ }
+ const dialog=$('hudDialog'), fields=$('hudFields')
+ const header=dialog.querySelector('header')
+ let drag=null,vehicle=null,request=0
+ function position(x,y){
+  const left=Math.max(0,Math.min(x,innerWidth-dialog.offsetWidth))
+  const top=Math.max(0,Math.min(y,innerHeight-dialog.offsetHeight))
+  Object.assign(dialog.style,{margin:'0',inset:'auto',left:left+'px',top:top+'px'})
+ }
+ header.onpointerdown=e=>{
+  if(e.button!==0||e.target.closest('button'))return
+  const r=dialog.getBoundingClientRect()
+  drag={x:e.clientX-r.left,y:e.clientY-r.top}
+  header.setPointerCapture(e.pointerId)
+ }
+ header.onpointermove=e=>{if(drag)position(e.clientX-drag.x,e.clientY-drag.y)}
+ header.onlostpointercapture=()=>{drag=null}
+ const fit=()=>{if(dialog.open&&dialog.style.left)position(dialog.offsetLeft,dialog.offsetTop)}
+ dialog.onclose=()=>{window.removeEventListener('resize',fit);drag=null}
+ function toggleMode(){
+  const advanced=$('hudAdvanced').checked
+  $('hudShifts').hidden=!advanced
+  $('hudNormal').hidden=$('hudNormalHint').hidden=advanced
+  fields.querySelector('[data-field=percent]').disabled=advanced
+  for(const el of $('hudShifts').querySelectorAll('input'))el.disabled=!advanced
+  fit()
+ }
+ async function identify(item){
+  const id=++request
+  let car
+  try{car=await api.hud_vehicle()}catch{car=null}
+  if(id!==request||!dialog.open||dialog.dataset.key!=='gear')return
+  const panel=$('hudVehicle')
+  if(!car?.model||car.limit<=0||car.gears<2||car.gears>16){
+   panel.textContent='Aguardando dados do carro. Entre na pista e reabra Marcha para ajustar as trocas por marcha.'
+   return
+  }
+  vehicle=car
+  const profile=item.profiles?.[car.model]
+  panel.innerHTML=`<small>CARRO IDENTIFICADO</small><strong></strong><small id="hudEntry"></small>
+   <small>${car.gears} marchas · limite de ${car.limit} RPM</small>
+   <label>Modo avançado<input id="hudAdvanced" type="checkbox" ${profile?.advanced?'checked':''}></label>
+   <div id="hudShifts"><small>Arraste ou digite os RPM de cada troca. Os ajustes ficam salvos neste modelo.</small></div>`
+  panel.querySelector('strong').textContent=car.model
+  $('hudEntry').textContent=car.entry||''
+  for(let i=1;i<car.gears;i++){
+   const rpm=Math.min(car.limit,profile?.rpm[i-1]??Math.round(car.limit*item.percent/100))
+   const row=document.createElement('div')
+   row.className='rpmRow'
+   row.style.marginTop='10px'
+   const title=i+'ª → '+(i+1)+'ª'
+   const attrs=`min="1" max="${car.limit}" step="1" value="${rpm}" aria-label="${title} RPM"`
+   row.innerHTML=`<span>${title}</span><input type="range" ${attrs}><input type="number" required ${attrs}><output></output>`
+   const [slider,number]=row.querySelectorAll('input')
+   const update=()=>row.querySelector('output').value=(100*slider.value/car.limit).toFixed(1)+'%'
+   slider.oninput=()=>{number.value=slider.value;update()}
+   number.oninput=()=>{if(number.validity.valid){slider.value=number.value;update()}}
+   update()
+   $('hudShifts').append(row)
+  }
+  $('hudAdvanced').onchange=toggleMode
+  toggleMode()
+ }
+ $('hudGrid').onclick=e=>{
+  const button=e.target.closest('.hudConfigure')
+  if(!button)return
+  const k=button.closest('article').dataset.key,item=hudConfig[k]
+  dialog.dataset.key=k
+  $('hudHeading').textContent='Configurar '+hudCatalog[k][0]
+  fields.innerHTML=`${[['size','Escala',60,180],['alpha','Opacidade',25,100]].map(([id,name,min,max])=>`<label>${name}<input type="range" data-field="${id}" min="${min}" max="${max}" value="${item[id]}"><output>${item[id]}%</output></label>`).join('')}${panelOptions(k,item)}`
+  if(k==='fuel'){
+   const leader=fields.querySelector('[data-field=use_leader]')
+   const updateMode=()=>{
+    $('projectionHint').textContent=leader.checked?
+     'Ritmo do líder · estima quando o líder cruzará a linha e calcula sua chegada depois dele.':
+     'Tempo de prova · usa o relógio restante e seu próprio ritmo até a próxima passagem após o fim do tempo.'
+   }
+   leader.onchange=updateMode
+   updateMode()
+   for(const [flag,limit] of [['near_end','end_at'],['low_tank','tank_at']]){
+    const control=fields.querySelector('[data-field='+flag+']')
+    const threshold=fields.querySelector('[data-field='+limit+']')
+    control.onchange=()=>{threshold.disabled=!control.checked}
+    control.onchange()
+   }
+   const slider=$('reserveSlider'),input=$('reserveText')
+   function setReserve(n){
+    $('reserveValue').value=n
+    slider.max=Math.max(5,Math.ceil(n))
+    slider.value=n
+   }
+   slider.oninput=()=>{
+    $('reserveValue').value=slider.value
+    input.value=slider.value.replace('.',',')
+    input.setCustomValidity('')
+   }
+   input.oninput=()=>{
+    const text=input.value.trim().replace(',','.')
+    const match=text.match(/^(\d+)\s*\/\s*(\d+)$/)
+    const value=match?Number(match[1])/Number(match[2]):Number(text)
+    const valid=Number.isFinite(value)&&value>=0&&value<=Number.MAX_SAFE_INTEGER&&
+                (match||/^(?:\d+\.?\d*|\.\d+)$/.test(text))
+    input.setCustomValidity(valid?'':'Digite um número positivo, uma fração com denominador diferente de zero ou 0 para desativar.')
+    if(valid)setReserve(value)
+   }
+   setReserve(Number(item.safety)||0)
+   input.value=$('reserveValue').value.replace('.',',')
+  }
+  if(k==='delta'){
+   for(const [id,other] of [['deltaSpeed','deltaTime'],['deltaTime','deltaSpeed']]){
+    $(id).onchange=()=>{if(!$(id).checked&&!$(other).checked)$(other).checked=true}
+   }
+  }
+  if(k==='weather'){
+   const flag=id=>fields.querySelector('[data-field='+id+']')
+   function updateWeather(){
+    const inactive=!flag('now').checked&&!flag('forecast').checked
+    for(const id of ['air','rain'])flag(id).disabled=inactive
+    $('weatherError').textContent=inactive&&!['track','wet','grip'].some(id=>flag(id).checked)?'Ative pelo menos uma seção ou desligue o painel no cartão.':''
+   }
+   for(const el of fields.querySelectorAll('input[type=checkbox]'))el.onchange=updateWeather
+   updateWeather()
+  }
+  if(k==='brakes')setupBrakes(fields)
+  if(k==='engine'||k==='tyres')setupThermal(fields,k)
+  vehicle=null
+  dialog.removeAttribute('style')
+  if(k==='gear')fields.insertAdjacentHTML('afterbegin','<section id="hudVehicle">Identificando carro…</section>')
+  dialog.showModal()
+  window.addEventListener('resize',fit)
+  if(k==='gear')identify(item)
+  fields.scrollTop=0
+ }
+ $('hudClose').onclick=$('hudCancel').onclick=()=>dialog.close()
+ let moving=null
+ fields.onclick=e=>{
+  const step=Number(e.target.dataset.step)
+  if(!step)return
+  const row=e.target.closest('.traceRow')
+  if(step<0)row.previousElementSibling?.before(row)
+  else row.nextElementSibling?.after(row)
+  e.target.focus()
+ }
+ fields.ondragstart=e=>{
+  moving=e.target.closest('.traceRow')
+  if(moving)e.dataTransfer.setData('text/plain',moving.dataset.signal)
+ }
+ fields.ondragover=e=>{
+  const row=e.target.closest('.traceRow')
+  if(moving&&row){e.preventDefault();row.classList.add('dragOver')}
+ }
+ fields.ondragleave=e=>e.target.closest('.traceRow')?.classList.remove('dragOver')
+ fields.ondrop=e=>{
+  e.preventDefault()
+  const row=e.target.closest('.traceRow')
+  if(!moving||!row||row===moving)return
+  if(moving.compareDocumentPosition(row)&Node.DOCUMENT_POSITION_FOLLOWING)row.after(moving)
+  else row.before(moving)
+ }
+ fields.ondragend=()=>{moving=null;fields.querySelectorAll('.dragOver').forEach(row=>row.classList.remove('dragOver'))}
+ fields.oninput=e=>{if(e.target.type==='range'&&e.target.dataset.field&&e.target.id!=='reserveSlider')e.target.nextElementSibling.value=e.target.value+(e.target.dataset.unit||'%')}
+ $('hudForm').onsubmit=e=>{
+  e.preventDefault()
+  const item=hudConfig[dialog.dataset.key]
+  if(dialog.dataset.key==='weather'&&$('weatherError').textContent)return
+  if(dialog.dataset.key==='delta'){
+   item.display=$('deltaSpeed').checked?($('deltaTime').checked?'both':'speed'):'time'
+   item.scope=$('deltaHistory').checked?'history':'session'
+  }
+  if(dialog.dataset.key==='trace'){
+   const enabled=Array.from(fields.querySelectorAll('.traceRow input:checked'),el=>el.closest('.traceRow').dataset.signal)
+   if(!enabled.length){$('traceError').textContent='Selecione ao menos um sinal.';return}
+   item.channels=enabled
+  }
+  if(vehicle && dialog.dataset.key==='gear'){
+   const advanced=$('hudAdvanced').checked
+   const profiles=item.profiles??={}
+   if(advanced){
+    const rpm=Array.from($('hudShifts').querySelectorAll('input[type=number]'),el=>Number(el.value))
+    profiles[vehicle.model]={advanced,rpm}
+   }else if(profiles[vehicle.model])profiles[vehicle.model].advanced=false
+  }
+  if(dialog.dataset.key==='tyres'||dialog.dataset.key==='engine'){
+   const live=$('liveTrend').checked,lap=$('lapTrend').checked
+   item.trend=live?(lap?'both':'second'):(lap?'lap':'off')
+  }
+  for(const el of fields.querySelectorAll('[data-field]')){
+   if(el.disabled)continue
+   item[el.dataset.field]=el.type==='checkbox'?el.checked:(el.type==='color'||el.tagName==='SELECT')?el.value:Number(el.value)
+  }
+  dialog.close()
+  saveHud()
+ }
+ $('hudGrid').onchange=e=>{
+  const el=e.target
+  hudConfig[el.closest('article').dataset.key].on=el.checked
+  renderHud()
+  saveHud()
+ }
+ $('hudPin').onchange=e=>{
+  hudConfig.pinned=e.target.checked
+  if(hudConfig.pinned)hudConfig.locked=true
+  renderHud();saveHud()
+ }
+ $('hudPause').onchange=e=>{hudConfig.hide_paused=e.target.checked;saveHud()}
+ $('hudLock').onclick=()=>{hudConfig.locked=!hudConfig.locked;renderHud();saveHud()}
+ $('hudReset').onclick=()=>{hudConfig.locked=false;renderHud();saveHud(true)}
+ for(const id of ['hudAll','hudNone'])$(id).onclick=()=>{
+  for(const k in hudCatalog)hudConfig[k].on=id==='hudAll'
+  renderHud();saveHud()
+ }
+ $('hudSearch').oninput=renderHud
+ $('hudFilter').onclick=e=>{
+  if(!e.target.dataset.filter)return
+  for(const b of $('hudFilter').children)b.setAttribute('aria-pressed',String(b===e.target))
+  renderHud()
+ }
+ renderHud()
+}
+</script>

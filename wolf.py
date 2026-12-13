@@ -3,6 +3,8 @@ from __future__ import annotations
 import argparse, ctypes, json, math, mmap, os, sqlite3, subprocess, sys, time
 from datetime import datetime, timezone
 from pathlib import Path
+import dynamics
+from concurrent.futures import ThreadPoolExecutor
 from lmu_rest import SetupRestReader, persist_snapshot
 
 HERE=Path(__file__).resolve().parent
@@ -13,7 +15,8 @@ SCHEMA='''
 PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS sessions (
  id INTEGER PRIMARY KEY, started_at TEXT NOT NULL, ended_at TEXT, track TEXT,
- car TEXT, source TEXT NOT NULL, reason TEXT, sample_count INTEGER NOT NULL DEFAULT 0
+ car TEXT, source TEXT NOT NULL, reason TEXT, sample_count INTEGER NOT NULL DEFAULT 0,
+ session_type INTEGER
 );
 CREATE TABLE IF NOT EXISTS samples (
  id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES sessions(id),
@@ -32,7 +35,15 @@ CREATE TABLE IF NOT EXISTS lap_times (
 CREATE INDEX IF NOT EXISTS ix_laptimes_session ON lap_times(session_id,lap);
 '''
 
+SCHEMA+=dynamics.SCHEMA
+
 def utc():return datetime.now(timezone.utc).isoformat(timespec='milliseconds')
+def ensure_session_type_column(con):
+ if 'session_type' not in [r[1] for r in con.execute('PRAGMA table_info(sessions)')]:
+  con.execute('ALTER TABLE sessions ADD COLUMN session_type INTEGER')
+def session_type(sample):
+ try:return int(sample.get('game',{}).get('session'))
+ except (TypeError,ValueError):return None
 def decode(value):
  if isinstance(value,bytes): return value.split(b'\0')[0].decode('utf-8','replace').strip()
  return str(value or '').strip()
@@ -52,14 +63,15 @@ class LiveReader:
   from pyLMUSharedMemory import lmu_data
   self.d=lmu_data
   self.map=mmap.mmap(-1,ctypes.sizeof(lmu_data.LMULayout),tagname=lmu_data.LMUConstants.LMU_SHARED_MEMORY_FILE,access=mmap.ACCESS_READ)
- def read(self):
+ def read(self, dynamic=False, setup_span=None, hud=False):
   # Snapshot separado do buffer compartilhado, evita referências mutáveis.
-  data=self.d.LMULayout.from_buffer_copy(self.map[:]).data
+  data=self.d.LMULayout.from_buffer_copy(self.map).data
   scoring=data.scoring.scoringInfo
   cars=data.telemetry.telemInfo
   count=max(0,min(int(data.telemetry.activeVehicles),len(cars)))
   # Identificação do carro do jogador via scoring.mIsPlayer e ID da telemetria.
-  player_scores=[x for x in data.scoring.vehScoringInfo[:max(0,min(int(scoring.mNumVehicles),len(data.scoring.vehScoringInfo)))] if x.mIsPlayer]
+  scores=data.scoring.vehScoringInfo[:max(0,min(int(scoring.mNumVehicles),len(data.scoring.vehScoringInfo)))]
+  player_scores=[x for x in scores if x.mIsPlayer]
   player_ids={int(x.mID) for x in player_scores}
   car=next((x for x in cars[:count] if int(x.mID) in player_ids),None)
   if car is None: return None
@@ -82,9 +94,32 @@ class LiveReader:
     'suspension_deflection_m':n(w.mSuspensionDeflection),
     'camber_live_deg':n(math.degrees(w.mCamber)), 'toe_live_deg':n(math.degrees(w.mToe)),
    }
+  scoring_fields.update(model=decode(car.mVehicleModel) or decode(car.mVehicleName),
+    lap_seconds=n(scoring.mCurrentET-score.mLapStartET))
+  if hud:
+   from hud_metrics import wheel_signals
+   v=car.mLocalVel
+   spin,lock,balance,slide=wheel_signals(car,math.hypot(v.x,v.z)*3.6)
+   leader=next((v for v in scores if v.mPlace==1),None)
+   if leader is not None:
+    leader_pace=next((float(v) for v in (leader.mEstimatedLapTime,leader.mLastLapTime,leader.mBestLapTime) if 0<v<=3600),None)
+    scoring_fields.update(leader_pace=leader_pace,leader_distance=n(leader.mLapDist),
+     leader_completed=int(leader.mTotalLaps),leader_finished=leader.mFinishStatus==1)
+   scoring_fields.update(vehicle_class=decode(score.mVehicleClass),in_garage=bool(score.mInGarageStall),realtime=bool(scoring.mInRealtime),
+    estimated_lap=n(score.mEstimatedLapTime),best_lap=n(score.mBestLapTime),
+    finished=int(score.mFinishStatus) in (1,2,3),max_laps=int(scoring.mMaxLaps),capacity=n(car.mFuelCapacity),
+    session_elapsed=n(scoring.mCurrentET),session_end=n(scoring.mEndET),
+    off_track=all(w.mSurfaceType in (2,3,4) for w in car.mWheels),
+    compounds=[decode(car.mFrontTireCompoundName), decode(car.mRearTireCompoundName)],
+    compound_types=[int(w.mCompoundType) for w in car.mWheels],slip=spin,lock=lock,balance=balance,slide=slide,
+    ffb=n(data.generic.FFBTorque) or 0,clutch=n(car.mUnfilteredClutch) or 0,max_gears=int(car.mMaxGears), rpm=n(car.mEngineRPM), limit=n(car.mEngineMaxRPM),
+    speed_limiter=bool(car.mSpeedLimiterActive),
+    angle=n(car.mUnfilteredSteering*car.mPhysicalSteeringWheelRange/2) if car.mPhysicalSteeringWheelRange>0 else None,
+    visual_span=n(car.mVisualSteeringWheelRange),
+    body=1-sum(car.mDentSeverity)/16, flat=any(w.mFlat for w in car.mWheels))
   v=car.mLocalVel
   speed=(float(v.x)**2+float(v.y)**2+float(v.z)**2)**0.5*3.6
-  return {'at':utc(),'track':decode(scoring.mTrackName),'car':decode(car.mVehicleName),
+  return {'frame':dynamics.frame(car,score,scoring,speed,setup_span) if dynamic else None,'at':utc(),'track':decode(scoring.mTrackName),'car':decode(car.mVehicleName),
    'elapsed':n(car.mElapsedTime),'lap':int(score.mTotalLaps)+1 if score is not None else int(car.mLapNumber),'speed_kmh':n(speed),
    'throttle':n(car.mUnfilteredThrottle),'brake':n(car.mUnfilteredBrake),
    'steering':n(car.mUnfilteredSteering),'gear':int(car.mGear),
@@ -99,11 +134,33 @@ class Recorder:
   path.parent.mkdir(parents=True,exist_ok=True)
   self.conn=sqlite3.connect(path,timeout=30)
   self.conn.executescript(SCHEMA)
+  ensure_session_type_column(self.conn)
   self.conn.execute('''CREATE TABLE IF NOT EXISTS setup_changes(id INTEGER PRIMARY KEY,session_id INTEGER NOT NULL,lap INTEGER NOT NULL,part TEXT NOT NULL,old_value REAL,new_value REAL NOT NULL,unit TEXT DEFAULT '',note TEXT DEFAULT '',registered_at TEXT DEFAULT (datetime('now')),source TEXT DEFAULT 'manual')''')
   if 'source' not in [r[1] for r in self.conn.execute('PRAGMA table_info(setup_changes)')]:self.conn.execute("ALTER TABLE setup_changes ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'")
+  self.interval=.2;self.batch=[];self.batch_lap=None
   self.session_id=None;self.prev=None;self.pending=0;self.last_completed=None;self.last_bias=None;self.invalid_laps=set()
+ def capture(self,s):
+  key=(s['car'],s['track'],session_type(s),s['lap'])
+  stamp=s['elapsed']
+  if stamp is None:return
+  if not self.session_id or key!=getattr(self,'key',None) or stamp<self.stamp:
+   dynamics.flush(self.conn,self.session_id,self.batch_lap,self.batch)
+   self.key=key;self.stamp=-math.inf;self.next_sample=-math.inf
+  if stamp-self.stamp<.009999:return
+  self.stamp=stamp
+  if s.get('frame') is None or stamp>=self.next_sample:
+   self.write(s,'LMU')
+   self.conn.commit();self.pending=0
+   self.next_sample=stamp+self.interval-1e-6
+  if s.get('frame') is None:
+   return
+  self.batch_lap=s['lap']
+  self.batch.append(s['frame'])
+  if stamp-self.batch[0][0]>=.089999:
+   dynamics.flush(self.conn,self.session_id,self.batch_lap,self.batch)
  def end(self,reason='finished'):
   if self.session_id is not None:
+   dynamics.flush(self.conn,self.session_id,self.batch_lap,self.batch)
    self.conn.execute('UPDATE sessions SET ended_at=?,reason=? WHERE id=?',(utc(),reason,self.session_id))
    self.conn.commit();print('Sessão encerrada:',self.session_id,reason)
    self.session_id=None;self.prev=None;self.pending=0;self.last_completed=None;self.last_bias=None;self.last_bias=None
@@ -112,12 +169,22 @@ class Recorder:
    self.conn.execute('BEGIN IMMEDIATE')
    if self.session_id is not None and not self.conn.execute('SELECT 1 FROM sessions WHERE id=?',(self.session_id,)).fetchone():
     self.session_id=None;self.prev=None;self.last_completed=None;self.last_bias=None
-  if self.prev and (s['track']!=self.prev['track'] or s['car']!=self.prev['car'] or s['game']['session']!=self.prev['game']['session'] or
-    (s['elapsed'] is not None and self.prev['elapsed'] is not None and s['elapsed']+3<self.prev['elapsed'])):
+  current_type=session_type(s)
+  if self.prev and (s['track']!=self.prev['track'] or s['car']!=self.prev['car'] or current_type!=session_type(self.prev)):
    self.end('session_changed')
   if self.session_id is None:
-   c=self.conn.execute('INSERT INTO sessions(started_at,track,car,source) VALUES(?,?,?,?)',(s['at'],s['track'],s['car'],source))
-   self.invalid_laps.clear();self.session_id=c.lastrowid;self.last_completed=None;self.last_bias=None;print('Nova sessão:',self.session_id,s['car'],'—',s['track'])
+   resumed=None
+   if source!='demo':
+    resumed=self.conn.execute("SELECT id FROM sessions WHERE track=? AND car=? AND session_type IS ? AND ended_at IS NOT NULL AND datetime(ended_at) >= datetime('now','-12 minutes') ORDER BY id DESC LIMIT 1",(s['track'],s['car'],current_type)).fetchone()
+   if resumed:
+    self.session_id=int(resumed[0])
+    self.conn.execute("UPDATE sessions SET ended_at=NULL,reason=NULL WHERE id=?",(self.session_id,))
+    print('Sessão retomada:',self.session_id,s['car'],'—',s['track'])
+   else:
+    c=self.conn.execute('INSERT INTO sessions(started_at,track,car,source,session_type) VALUES(?,?,?,?,?)',(s['at'],s['track'],s['car'],'demo' if source=='demo' else 'LMU',current_type))
+    self.session_id=c.lastrowid
+    print('Nova sessão:',self.session_id,s['car'],'—',s['track'])
+   self.invalid_laps.clear();self.last_completed=None;self.last_bias=None
   self.conn.execute('''INSERT INTO samples(session_id,recorded_at,elapsed,lap,speed_kmh,throttle,brake,steering,gear,fuel_l,abs_active,tc_active,brake_bias_front,wheels_json,game_json)
  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
    (self.session_id,s['at'],s['elapsed'],s['lap'],s['speed_kmh'],s['throttle'],s['brake'],s['steering'],s['gear'],s['fuel_l'],s['abs_active'],s['tc_active'],s['brake_bias_front'],json.dumps(s['wheels']),json.dumps(s['game'])))
@@ -174,6 +241,9 @@ def main():
  rec=Recorder(args.db);reader=None;idx=0;miss=0;rest=SetupRestReader() if not args.demo else None
  print('Wolf Telemetry 0.1.1 | DB:',args.db,'| Modo:', 'DEMO' if args.demo else 'LMU')
  try:
+  rec.interval=1/args.hz
+  dynamic=False;next_mode=0;setup_span=None;span_car=None
+  pool=ThreadPoolExecutor(max_workers=2);probe=poll=None;check=0;running=False
   until=time.monotonic()+args.seconds
   while True:
    if args.stop_file and args.stop_file.exists():
@@ -184,38 +254,61 @@ def main():
     if start>=until:break
     sample=mock(idx);idx+=1
    else:
-    if not game_running():
-     if reader:reader.close();reader=None
+    if start>=check and not probe:
+     probe=pool.submit(game_running);check=start+2
+    if probe and probe.done():
+     running=False if probe.exception() else probe.result()
+     probe=None
+    if not running:
+     if probe:time.sleep(.05);continue
+     if reader:reader.close();reader=None;setup_span=None;span_car=None
      if rec.session_id:rec.end('game_closed')
      print('Aguardando LMU abrir...');time.sleep(2);continue
     if not reader:
      try:reader=LiveReader();print('Memória do LMU conectada.')
      except (OSError,ImportError,AttributeError) as e:
       print('Ainda sem acesso à API:',e);time.sleep(2);continue
-    try:sample=reader.read()
+    if start>=next_mode:
+     next_mode=start+.5
+     active=dynamics.enabled(args.db)
+     if dynamic and not active:
+      dynamics.flush(rec.conn,rec.session_id,rec.batch_lap,rec.batch)
+     dynamic=active
+    try:sample=reader.read(dynamic,setup_span)
     except (ValueError,OSError,AttributeError,TypeError,IndexError) as e:
      print('Falha de leitura:',e);reader.close();reader=None;time.sleep(2);continue
    if sample:
     idx+=1 if not args.demo else 0
     if sample['car'] and sample['track']:
-     rec.write(sample,'demo' if args.demo else 'LMU')
+     if span_car!=sample['car']:
+      if span_car is not None and dynamic and not args.demo:sample['frame'][dynamics.KEYS.index('steer')]=None
+      span_car=sample['car'];setup_span=None
+     if args.demo:rec.write(sample,'demo')
+     else:rec.capture(sample)
      if rest and rec.session_id:
-      snapshot=rest.poll()
+      snapshot=None
+      if poll and poll.done():
+       if not poll.exception() and poll.sid==rec.session_id:snapshot=poll.result()
+       poll=None
+      if not poll and start>=rest.next_poll:
+       poll=pool.submit(rest.poll);poll.sid=rec.session_id
       if snapshot:
        try:
+        setup_span=dynamics.steering_range(snapshot['settings'])
         changes=persist_snapshot(rec.conn,rec.session_id,max(0,int(sample.get('lap') or 0)),snapshot)
         if changes:print('Mudanças de setup detectadas via REST:',changes)
         rec.conn.commit()
        except (sqlite3.Error,ValueError,TypeError) as e:print('Falha ao registrar setup REST:',e)
      miss=0
-     if idx%10==0 or args.demo:print('Volta:',sample['lap'],'Vel:',round(sample['speed_kmh'] or 0,1),'km/h','Amostras:',rec.pending)
+     if idx%200==0 or args.demo:print('Volta:',sample['lap'],'Vel:',round(sample['speed_kmh'] or 0,1),'km/h','Amostras:',rec.pending)
     else:miss+=1
    else:miss+=1
-   if miss>=10 and rec.session_id:rec.end('telemetry_inactive')
-   time.sleep(max(0,1/args.hz-(time.monotonic()-start)))
+   if miss>=(10 if args.demo or not dynamic else 200) and rec.session_id:rec.end('telemetry_inactive')
+   time.sleep(max(0,(1/args.hz if args.demo or not dynamic else .008)-(time.monotonic()-start)))
  except KeyboardInterrupt:print('\nGravação interrompida pelo usuário.')
  finally:
   if reader:reader.close()
+  pool.shutdown(wait=False)
   rec.close()
  print('Arquivo:',args.db)
 if __name__=='__main__':main()

@@ -1,6 +1,7 @@
 """Wolf Telemetry dashboard etapa A; Python 3.10+, no third-party dependencies."""
 from __future__ import annotations
 import argparse, json, sqlite3, webbrowser, math, re, logging
+from contextlib import closing
 from collections import defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -17,9 +18,10 @@ def connect(db):
 
 def ensure_db(db):
     db.parent.mkdir(parents=True,exist_ok=True)
-    from wolf import SCHEMA
-    with sqlite3.connect(db,timeout=8) as c:
+    from wolf import SCHEMA, ensure_session_type_column
+    with closing(sqlite3.connect(db,timeout=8)) as c, c:
         c.executescript(SCHEMA)
+        ensure_session_type_column(c)
         c.execute("CREATE TABLE IF NOT EXISTS imported_setups(session_id INTEGER PRIMARY KEY, filename TEXT NOT NULL, settings_json TEXT NOT NULL, imported_at TEXT DEFAULT CURRENT_TIMESTAMP)")
         c.execute('CREATE TABLE IF NOT EXISTS session_flags(session_id INTEGER PRIMARY KEY, favorite INTEGER NOT NULL DEFAULT 0)')
         c.execute('''CREATE TABLE IF NOT EXISTS setup_changes (
@@ -31,6 +33,7 @@ def ensure_db(db):
         c.execute('CREATE INDEX IF NOT EXISTS ix_setup_session_lap ON setup_changes(session_id,lap)')
         if 'source' not in [r[1] for r in c.execute('PRAGMA table_info(setup_changes)')]:c.execute("ALTER TABLE setup_changes ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'")
         c.execute("""CREATE TABLE IF NOT EXISTS setup_snapshots(id INTEGER PRIMARY KEY,session_id INTEGER NOT NULL,lap INTEGER NOT NULL,captured_at TEXT NOT NULL DEFAULT (datetime('now')),endpoint TEXT NOT NULL,settings_json TEXT NOT NULL)""")
+        merge_recent_fragmented_sessions(c, 12 * 60)
 
 def parse_svm(raw):
     section='HEADER'; result={}
@@ -43,9 +46,62 @@ def parse_svm(raw):
     if 'VehicleClassSetting' not in result.get('HEADER',{}): raise ValueError('SVM inválido: classe do veículo ausente')
     return result
 
+def merge_recent_fragmented_sessions(con, window_seconds):
+    """Merges app restart fragments from the same track/car into one session."""
+    import datetime
+    rows=[]
+    for r in con.execute('SELECT id,started_at,ended_at,track,car,session_type FROM sessions ORDER BY started_at,id'):
+        rows.append({'id':r[0],'started_at':r[1],'ended_at':r[2],'track':r[3],'car':r[4],'session_type':r[5]})
+    groups=[]
+    for row in rows:
+        if not row['track'] or not row['car']: continue
+        try:
+            started=datetime.datetime.fromisoformat(str(row['started_at']).replace('Z','+00:00'))
+        except (TypeError,ValueError): continue
+        match=None
+        for group in groups:
+            keep=group[0]
+            if keep['track']==row['track'] and keep['car']==row['car'] and keep['session_type']==row['session_type']:
+                keep_time=datetime.datetime.fromisoformat(str(keep['started_at']).replace('Z','+00:00'))
+                if abs((started-keep_time).total_seconds())<=window_seconds:
+                    match=group
+                    break
+        if match is None:
+            groups.append([row])
+        else:
+            match.append(row)
+    for group in groups:
+        if len(group)<2: continue
+        keep_id=int(group[0]['id'])
+        source_ids=[int(r['id']) for r in group[1:]]
+        for source_id in source_ids:
+            if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lap_times'").fetchone():
+                for lt in con.execute('SELECT lap,lap_time,sector1,sector2,sector3,valid,captured_at FROM lap_times WHERE session_id=?',(source_id,)):
+                    existing=con.execute('SELECT lap_time,sector1,sector2,sector3,valid FROM lap_times WHERE session_id=? AND lap=?',(keep_id,lt[0])).fetchone()
+                    if existing is None:
+                        con.execute('INSERT INTO lap_times(session_id,lap,lap_time,sector1,sector2,sector3,valid,captured_at) VALUES(?,?,?,?,?,?,?,?)',(keep_id,*lt))
+                    elif existing[0] is None and lt[1] is not None:
+                        con.execute('UPDATE lap_times SET lap_time=?,sector1=?,sector2=?,sector3=?,valid=?,captured_at=? WHERE session_id=? AND lap=?',(lt[1],lt[2],lt[3],lt[4],lt[5],lt[6],keep_id,lt[0]))
+                con.execute('DELETE FROM lap_times WHERE session_id=?',(source_id,))
+            for table in ('dynamics','samples','setup_changes','setup_snapshots'):
+                if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():
+                    con.execute(f'UPDATE {table} SET session_id=? WHERE session_id=?',(keep_id,source_id))
+            if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_flags'").fetchone():
+                favorite=con.execute('SELECT favorite FROM session_flags WHERE session_id=?',(source_id,)).fetchone()
+                if favorite:
+                    con.execute('INSERT OR REPLACE INTO session_flags(session_id,favorite) VALUES(?,?)',(keep_id,int(favorite[0])))
+                con.execute('DELETE FROM session_flags WHERE session_id=?',(source_id,))
+            if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='imported_setups'").fetchone():
+                con.execute('DELETE FROM imported_setups WHERE session_id=?',(source_id,))
+            con.execute('DELETE FROM sessions WHERE id=?',(source_id,))
+        con.execute("UPDATE sessions SET ended_at=NULL,reason=NULL,sample_count=(SELECT COUNT(*) FROM samples WHERE session_id=? ) WHERE id=?",(keep_id,keep_id))
+    for sid in [r[0] for r in con.execute('SELECT id FROM sessions')]:
+        con.execute('UPDATE sessions SET sample_count=(SELECT COUNT(*) FROM samples WHERE session_id=? ) WHERE id=?',(sid,sid))
+    con.commit()
+
 def sql_sessions(db):
     if not db.exists(): return []
-    with connect(db) as con:
+    with closing(connect(db)) as con:
         return [dict(r) for r in con.execute('''SELECT s.*, COALESCE((SELECT favorite FROM session_flags f WHERE f.session_id=s.id),0) AS favorite, (SELECT COUNT(*) FROM samples x WHERE x.session_id=s.id) AS real_count,
                (SELECT MIN(lap) FROM samples x WHERE x.session_id=s.id) AS first_lap,
                (SELECT MAX(lap) FROM samples x WHERE x.session_id=s.id) AS last_lap,
@@ -53,14 +109,14 @@ def sql_sessions(db):
                FROM sessions s ORDER BY s.started_at DESC, s.id DESC LIMIT 300''')]
 
 def lap_times(db,sid):
-    with connect(db) as con:
+    with closing(connect(db)) as con:
         try:
             rows=[dict(r) for r in con.execute('SELECT lap,lap_time,sector1,sector2,sector3,valid FROM lap_times WHERE session_id=? ORDER BY lap',(sid,))]
         except sqlite3.OperationalError: rows=[]
     # Recover historical counted crossings directly from the saved scoring data.
     # Never invent times for invalid laps or for skipped samples.
     known={r['lap']:r for r in rows}
-    with connect(db) as con:
+    with closing(connect(db)) as con:
         prev=None
         for raw in con.execute('SELECT game_json FROM samples WHERE session_id=? ORDER BY id',(sid,)):
             try:sc=json.loads(raw[0] or '{}').get('scoring',{})
@@ -85,7 +141,7 @@ def lap_times(db,sid):
 
 def aggregate(db, sid):
     if not db.exists(): return None
-    with connect(db) as con:
+    with closing(connect(db)) as con:
         s=con.execute('SELECT * FROM sessions WHERE id=?',(sid,)).fetchone()
         if s is None:return None
         laps=defaultdict(lambda: {'n':0,'speed_max':None,'speed_sum':0,'fuel_start':None,'fuel_end':None,'elapsed_start':None,'elapsed_end':None,'track_temp_sum':0,'track_temp_n':0,'track_temp_max':None,'ambient_temp_sum':0,'ambient_temp_n':0,'track_length_m':None,'energy_start':None,'energy_end':None,'downforce_sum':0,'downforce_n':0,'downforce_max':None,'g_min':None,'g_max':None,'wheels':{},'abs':0,'tc':0,'brake_input_sum':0,'throttle_sum':0})
@@ -165,7 +221,7 @@ def aggregate(db, sid):
                 'note':'Setores oficiais disponíveis nas novas sessões gravadas com v0.3.'}
 
 def setup_rows(db, sid):
-    with connect(db) as con:
+    with closing(connect(db)) as con:
         return [dict(x) for x in con.execute('SELECT * FROM setup_changes WHERE session_id=? ORDER BY lap,id',(sid,))]
 
 def _finite(value):
@@ -173,7 +229,7 @@ def _finite(value):
 
 def track_lap(db, sid, lap):
     points=[]
-    with connect(db) as con:
+    with closing(connect(db)) as con:
         cursor=con.execute('SELECT lap,elapsed,speed_kmh,throttle,brake,fuel_l,game_json,wheels_json FROM samples WHERE session_id=? AND lap IN (?,?) ORDER BY id',(sid,lap,lap-1))
         for row in cursor:
             try:game=json.loads(row['game_json'] or '{}');wheels=json.loads(row['wheels_json'] or '{}')
@@ -224,6 +280,8 @@ def ideal_track(db,sid):
     return {'points':chunks,'sector_laps':sector_laps,'ideal_time':lt['ideal_time'],
         'note':'Volta ideal TEÓRICA: combina trechos gravados de voltas diferentes; não constitui uma volta física contínua.'}
 
+HTML = HTML.replace('<!--HUD-->', (ROOT/'overlays.html').read_text(encoding='utf8'))
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt,*args):pass
     def respond(self, code, content, content_type='application/json; charset=utf-8'):
@@ -251,11 +309,16 @@ class Handler(BaseHTTPRequestHandler):
             size=int(self.headers.get('Content-Length','0'))
             if size>262144:return self.respond(413,'{"error":"Dados muito grandes"}')
             data=json.loads(self.rfile.read(size) or b'{}')
+            if path=='/api/dynamics/mode':
+                import dynamics
+                if type(data.get('enabled')) is not bool or self.headers.get('Content-Type')!='application/json':
+                    return self.respond(400,'{}')
+                return self.respond(200,json.dumps({'enabled':dynamics.configure(self.server.db,data['enabled'])}))
             if path=='/api/clear':
                 if data.get('confirm')!='LIMPAR':return self.respond(400,'{"error":"Confirmação necessária"}')
                 with sqlite3.connect(self.server.db,timeout=30) as con:
                     con.execute('BEGIN IMMEDIATE')
-                    for table in ('samples','lap_times','session_flags','setup_changes','setup_snapshots','imported_setups','sessions'):
+                    for table in ('dynamics','samples','lap_times','session_flags','setup_changes','setup_snapshots','imported_setups','sessions'):
                         con.execute('DELETE FROM '+table)
                 return self.respond(200,'{"ok":true}')
             sid=int(data.get('id',0))
@@ -289,6 +352,7 @@ class Handler(BaseHTTPRequestHandler):
                     con.execute('INSERT INTO session_flags(session_id,favorite) VALUES(?,?) ON CONFLICT(session_id) DO UPDATE SET favorite=excluded.favorite',(sid,favorite))
                 elif path=='/api/delete':
                     # Apenas sessão e amostras relacionadas, nunca apaga outros registros.
+                    con.execute('DELETE FROM dynamics WHERE session_id=?',(sid,))
                     con.execute('DELETE FROM samples WHERE session_id=?',(sid,))
                     try:con.execute('DELETE FROM lap_times WHERE session_id=?',(sid,))
                     except sqlite3.OperationalError:pass
@@ -306,6 +370,17 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path in ('/','/index.html'):
                 return self.respond(200,HTML,'text/html; charset=utf-8')
+            if path=='/dynamics':
+                return self.respond(200,(ROOT/'dynamics.html').read_bytes(),'text/html; charset=utf-8')
+            if path=='/api/dynamics/mode':
+                import dynamics
+                return self.respond(200,json.dumps({'enabled':dynamics.enabled(self.server.db)}))
+            if path=='/api/dynamics':
+                import dynamics
+                with closing(connect(self.server.db)) as con:
+                    query=parse_qs(urlparse(self.path).query)
+                    data={'rows':[],'disabled':True} if 'live' in query and not dynamics.enabled(self.server.db) else dynamics.query(con,query)
+                return self.respond(200,json.dumps(data,separators=(',',':')))
             if path=='/api/sessions':
                 return self.respond(200,json.dumps({'sessions':sql_sessions(self.server.db),'db_exists':self.server.db.exists()},ensure_ascii=False))
             if path=='/api/setup':
@@ -313,12 +388,12 @@ class Handler(BaseHTTPRequestHandler):
                 sid=int(q.get('id',['0'])[0]);return self.respond(200,json.dumps({'changes':setup_rows(self.server.db,sid)}))
             if path=='/api/setup/import':
                 sid=int(parse_qs(urlparse(self.path).query).get('id',['0'])[0])
-                with connect(self.server.db) as con:
+                with closing(connect(self.server.db)) as con:
                     row=con.execute('SELECT * FROM imported_setups WHERE session_id=?',(sid,)).fetchone()
                 return self.respond(200,json.dumps(dict(row) if row else {},ensure_ascii=False))
             if path=='/api/setup/snapshots':
                 q=parse_qs(urlparse(self.path).query);sid=int(q.get('id',['0'])[0]);
-                with connect(self.server.db) as con:
+                with closing(connect(self.server.db)) as con:
                     rows=[dict(x) for x in con.execute('SELECT lap,captured_at,endpoint,settings_json FROM setup_snapshots WHERE session_id=? ORDER BY id DESC LIMIT 40',(sid,))]
                 return self.respond(200,json.dumps({'snapshots':[dict(r,settings=json.loads(r.pop('settings_json'))) for r in rows]},ensure_ascii=False))
             if path=='/api/track/ideal':

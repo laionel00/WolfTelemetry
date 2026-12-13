@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import mmap
 import os
 import subprocess
 import sys
@@ -13,39 +14,94 @@ from pathlib import Path
 import webview
 
 import dashboard
+import overlays
+from gpu_sensors import gpu_temperatures
+
+try:
+    import psutil
+except ImportError:
+    psutil = None
 
 
 DESKTOP_UI = r"""
 <style>
 .desktop-recorder{margin:18px 0;padding:13px 10px;border-block:1px solid #263d52}
 .desktop-recorder h2{margin:0 0 9px;font-size:13px;color:#dcebf6}
-.desktop-recorder-status{display:block;min-height:34px;margin-bottom:8px;color:#a8c0d2;font-size:12px;line-height:1.45}
+.desktop-recorder-status{display:flex;align-items:center;gap:8px;min-height:34px;margin-bottom:8px;color:#a8c0d2;font-size:12px;line-height:1.45}
+.desktop-recorder-status i{width:9px;height:9px;flex:0 0 9px;border-radius:50%;background:#f5bf62;box-shadow:0 0 8px currentColor}
+.desktop-recorder-status.connected i{background:#36dcb6}.desktop-recorder-status.closed i{background:#fd7ea8}
 .desktop-recorder-actions{display:flex;gap:7px}
 .desktop-recorder-actions button{flex:1;padding:7px 5px!important;font-size:11px!important}
 .desktop-recorder-auto{display:flex;gap:7px;align-items:flex-start;margin-top:11px;color:#adc2d1;font-size:11px;line-height:1.45}
 .desktop-recorder-auto input{flex:0 0 15px;margin-top:1px}
+.desktop-system{width:420px;max-width:48vw;margin:0;padding:10px 12px;border:1px solid #263d52;border-radius:8px;background:rgba(13,28,44,.96)}
+.desktop-system h2{margin:0 0 7px;font-size:12px;color:#dcebf6}.desktop-system-status{display:flex;align-items:center;gap:8px;margin-bottom:7px;font-size:11px;color:#a8c0d2}.desktop-system-status i{width:8px;height:8px;border-radius:50%;background:#f5bf62;box-shadow:0 0 8px currentColor}.desktop-system-status.connected i{background:#36dcb6}.desktop-system-status.closed i{background:#fd7ea8}.desktop-system-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.desktop-metric{min-width:0;padding:7px 7px;background:#102136;border:1px solid #263d52;border-radius:6px}.desktop-metric span{display:block;color:#91aabd;font-size:9px}.desktop-metric strong{display:block;margin-top:3px;font-size:12px;color:#eff8ff}.desktop-metric.wide{grid-column:auto}
+@media(max-width:1050px){.desktop-system{width:360px;max-width:55vw}}
+.desktop-metric strong{white-space:nowrap;font-variant-numeric:tabular-nums}
+@media(max-width:1050px){.desktop-system{max-width:100%;width:420px}}
+@media(max-width:495px){.desktop-system-grid{grid-template-columns:repeat(2,1fr)}}
 </style>
 <script>
-window.addEventListener('pywebviewready',()=>{
+function initializeDesktop(){
+ if(window._wolfDesktopInitialized)return;
+ window._wolfDesktopInitialized=true;
  const side=document.querySelector('.side');
+ if(!side)return;
  const panel=document.createElement('section');
  panel.className='desktop-recorder';
- panel.innerHTML='<h2>Gravação LMU</h2><output class="desktop-recorder-status" aria-live="polite">Verificando gravador…</output><div class="desktop-recorder-actions"><button type="button" data-action="start">▶ Iniciar</button><button type="button" data-action="stop">■ Parar</button></div><label class="desktop-recorder-auto"><input type="checkbox"><span>Iniciar gravação ao abrir o Wolf Telemetry</span></label>';
+ panel.innerHTML='<h2>Gravação LMU</h2><div class="desktop-recorder-status" aria-live="polite"><i></i><output>Verificando gravador…</output></div><div class="desktop-recorder-actions"><button type="button" data-action="start">▶ Iniciar</button><button type="button" data-action="stop">■ Parar</button></div><label class="desktop-recorder-auto"><input type="checkbox"><span>Iniciar gravação ao abrir o Wolf Telemetry</span></label>';
  side.insertBefore(panel,side.querySelector('small'));
+ const system=document.createElement('section');
+ system.className='desktop-system';
+ system.innerHTML='<h2>Status do sistema</h2><div class="desktop-system-status"><i></i><span>Verificando LMU…</span></div><div class="desktop-system-grid"><div class="desktop-metric"><span>CPU total</span><strong data-metric="cpu">—</strong></div><div class="desktop-metric"><span>Memória RAM</span><strong data-metric="ram">—</strong></div><div class="desktop-metric"><span>LMU CPU</span><strong data-metric="lmu_cpu">—</strong></div><div class="desktop-metric"><span>LMU RAM</span><strong data-metric="lmu_ram">—</strong></div><div class="desktop-metric"><span>Wolf CPU</span><strong data-metric="wolf_cpu">—</strong></div><div class="desktop-metric"><span>Wolf RAM</span><strong data-metric="wolf_ram">—</strong></div><div class="desktop-metric"><span>GPU uso</span><strong data-metric="gpu_percent">—</strong></div><div class="desktop-metric"><span>GPU VRAM</span><strong data-metric="gpu_vram">—</strong></div><div class="desktop-metric"><span>Temp. CPU</span><strong data-metric="cpu_temperature">—</strong></div><div class="desktop-metric"><span>Temp. GPU</span><strong data-metric="gpu_temperature">—</strong></div></div>';
+ const top=document.querySelector('.main .top');
+ if(top)top.appendChild(system);else side.insertBefore(system,panel);
+ const api=window.pywebview.api;
+ const systemStatus=system.querySelector('.desktop-system-status');
+ async function refreshSystem(){
+  try{
+   const state=await api.system_status();
+   systemStatus.className='desktop-system-status '+(state.connected?'connected':state.game_running?'':'closed');
+   systemStatus.querySelector('span').textContent=state.message;
+   system.querySelector('[data-metric="cpu"]').textContent=state.cpu_percent===null?'—':state.cpu_percent.toFixed(1)+'%';
+   system.querySelector('[data-metric="ram"]').textContent=state.ram_percent===null?'—':state.ram_percent.toFixed(1)+'%';
+   system.querySelector('[data-metric="lmu_cpu"]').textContent=state.lmu_cpu_percent===null?'—':state.lmu_cpu_percent.toFixed(1)+'%';
+   system.querySelector('[data-metric="lmu_ram"]').textContent=state.lmu_ram_mb===null?'—':state.lmu_ram_mb.toFixed(0)+' MB';
+   system.querySelector('[data-metric="gpu_percent"]').textContent=state.gpu_percent===null?'—':state.gpu_percent.toFixed(1)+'%';
+   system.querySelector('[data-metric="gpu_vram"]').textContent=state.gpu_vram_mb===null?'—':state.gpu_vram_mb.toFixed(0)+' MB';
+   system.querySelector('[data-metric="cpu_temperature"]').textContent=state.cpu_temperature_c===null?'—':state.cpu_temperature_c.toFixed(1)+' °C';
+   for(const key of ['wolf_cpu','wolf_ram']){
+    const field=system.querySelector('[data-metric="'+key+'"]')
+    field.textContent=state[key]==null?'—':state[key].toFixed(2)+'%'
+    field.title='Aplicativo e subprocessos'+(key==='wolf_ram'?' · memória privada / RAM física':' · capacidade total da CPU')
+   }
+   const gpu=system.querySelector('[data-metric="gpu_temperature"]');
+   const readings=state.gpu_temperatures;
+   gpu.previousElementSibling.textContent=readings.length>1?'GPU mais quente':'Temp. GPU';
+   gpu.textContent=state.gpu_temperature_c===null?'—':state.gpu_temperature_c.toFixed(1)+' °C';
+   gpu.title=readings.length?readings.map(t=>t.toFixed(1)+' °C').join(' / '):state.gpu_temperature_c===null?'Sensor indisponível no driver ou monitor de hardware':'Temperatura da GPU';
+  }catch(error){systemStatus.className='desktop-system-status closed';systemStatus.querySelector('span').textContent='Não foi possível consultar o sistema.'}
+ }
+ async function pollSystem(){await refreshSystem();setTimeout(pollSystem,3000)}
+ pollSystem();
  const status=panel.querySelector('output');
+ const statusContainer=panel.querySelector('.desktop-recorder-status');
  const start=panel.querySelector('[data-action="start"]');
  const stop=panel.querySelector('[data-action="stop"]');
  const auto=panel.querySelector('input');
- const api=window.pywebview.api;
+ function setRecorderStatus(message,connected){if(status.textContent!==message)status.textContent=message;statusContainer.classList.toggle('connected',connected===true);statusContainer.classList.toggle('closed',connected!==true);}
  async function refresh(){
-  try{const state=await api.recording_status();status.textContent=state.message;start.disabled=state.running;stop.disabled=!state.running||state.external;}
-  catch(error){status.textContent='Não foi possível consultar o gravador.';}
+  try{const state=await api.recording_status();setRecorderStatus(state.message,state.connected);start.disabled=state.running;stop.disabled=!state.running||state.external;}
+  catch(error){setRecorderStatus('Não foi possível consultar o gravador.',false);}
  }
- start.addEventListener('click',async()=>{start.disabled=true;const result=await api.start_recording();status.textContent=result.message;await refresh();});
- stop.addEventListener('click',async()=>{stop.disabled=true;const result=await api.stop_recording();status.textContent=result.message;await refresh();});
+ refresh();setInterval(refresh,3000);
+ start.addEventListener('click',async()=>{start.disabled=true;const result=await api.start_recording();setRecorderStatus(result.message,false);await refresh();});
+ stop.addEventListener('click',async()=>{stop.disabled=true;const result=await api.stop_recording();setRecorderStatus(result.message,false);await refresh();});
  auto.addEventListener('change',async()=>{const result=await api.set_start_on_open(auto.checked);status.textContent=result.message;});
- api.recording_status().then(state=>{auto.checked=state.start_on_open;status.textContent=state.message;start.disabled=state.running;stop.disabled=!state.running||state.external;});
-});
+ api.recording_status().then(state=>{auto.checked=state.start_on_open;});
+}
+if(window.pywebview)initializeDesktop();else window.addEventListener('pywebviewready',initializeDesktop,{once:true});
+setTimeout(initializeDesktop,500);
 </script>
 """
 
@@ -76,7 +132,22 @@ def background_supervisor_running() -> bool:
 
 
 class DesktopController:
+    def open_dynamics(self, width, height, x, y):
+        if getattr(self, '_overlay', None):
+            self._overlay.destroy()
+        self._overlay = webview.create_window(
+            'Wolf • Dinâmica', self._url+'/dynamics?live=1',
+            width=max(240,min(1000,int(width))), height=max(120,min(900,int(height))),
+            x=int(x), y=int(y), min_size=(220,90), frameless=True, on_top=True,
+            transparent=True, easy_drag=True)
+        self._overlay.events.closed += self._forget_overlay
+
+    def _forget_overlay(self):
+        self._overlay = None
+
     def __init__(self, root: Path, db_path: Path):
+        self._hud = overlays.Manager(root / "data")
+        self._usage = overlays.Usage()
         self.root = root
         self.db_path = db_path
         self.data_dir = root / "data"
@@ -87,6 +158,27 @@ class DesktopController:
         self.log_handle = None
         self.lock = threading.Lock()
         self.start_on_open = self._read_preference()
+
+    def hud_vehicle(self):
+        if not self._lmU_connection_status()[0]:
+            return None
+        import wolf
+        try:
+            reader = wolf.LiveReader()
+            try:
+                sample = reader.read(hud=True)
+            finally:
+                reader.close()
+        except (ValueError, OSError):
+            return None
+        if sample:
+            sc = sample['game']['scoring']
+            return dict(model=sc['model'], limit=round(sc['limit'] or 0),
+                        gears=sc['max_gears'], entry=sample['car'])
+        return None
+
+    def hud_settings(self, settings=None):
+        return self._hud.configure(settings)
 
     def _read_preference(self) -> bool:
         try:
@@ -105,16 +197,24 @@ class DesktopController:
         temporary.replace(self.settings_path)
 
     def recording_status(self) -> dict:
+        game_running, connected = self._lmU_connection_status()
         if background_supervisor_running():
             return {
                 "running": True,
                 "external": True,
                 "start_on_open": self.start_on_open,
                 "message": "Gravador gerenciado pela inicialização automática do Windows.",
+                "connected": connected,
+                "game_running": game_running,
             }
         running = self.process is not None and self.process.poll() is None
         if running:
-            message = "Gravador ativo; aguardando o LMU ou telemetria disponível."
+            if connected:
+                message = "Gravador ativo; conectado ao LMU."
+            elif game_running:
+                message = "Gravador ativo; LMU aberto; telemetria indisponível."
+            else:
+                message = "Gravador ativo; aguardando o LMU."
         elif self.process is not None:
             message = f"Gravador encerrado (código {self.process.returncode}). Confira os logs."
         else:
@@ -124,6 +224,220 @@ class DesktopController:
             "external": False,
             "start_on_open": self.start_on_open,
             "message": message,
+            "connected": connected,
+            "game_running": game_running,
+        }
+
+    def _lmU_connection_status(self) -> tuple[bool, bool]:
+        game_running = False
+        if psutil is not None:
+            for process in psutil.process_iter(["name"]):
+                try:
+                    name = (process.info.get("name") or "").lower()
+                    if "le mans ultimate" in name:
+                        game_running = True
+                        break
+                except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                    continue
+        elif os.name == "nt":
+            try:
+                result = subprocess.run(
+                    ["tasklist", "/FI", "IMAGENAME eq Le Mans Ultimate.exe", "/FO", "CSV", "/NH"],
+                    capture_output=True,
+                    text=True,
+                    errors="replace",
+                    timeout=4,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                game_running = "Le Mans Ultimate.exe" in result.stdout
+            except (OSError, subprocess.TimeoutExpired):
+                game_running = False
+
+        if not game_running:
+            return False, False
+        try:
+            from pyLMUSharedMemory import lmu_data
+            shared_map = mmap.mmap(
+                -1,
+                ctypes.sizeof(lmu_data.LMULayout),
+                tagname=lmu_data.LMUConstants.LMU_SHARED_MEMORY_FILE,
+                access=mmap.ACCESS_READ,
+            )
+            shared_map.close()
+            return True, True
+        except (OSError, ImportError, AttributeError, TypeError, ValueError):
+            return True, False
+
+    def system_status(self) -> dict:
+        game_running = False
+        lmu_cpu = None
+        lmu_ram_mb = None
+        cpu_percent = None
+        ram_percent = None
+        cpu_temperature = None
+        temperatures = gpu_temperatures()
+        gpu_temperature = max(temperatures, default=None)
+        gpu_percent = None
+        gpu_vram_mb = None
+
+        if psutil is not None:
+            cpu_percent = float(psutil.cpu_percent(interval=0.2))
+            ram_percent = float(psutil.virtual_memory().percent)
+            for process in psutil.process_iter(["name", "cpu_percent", "memory_info"]):
+                try:
+                    name = (process.info.get("name") or "").lower()
+                    if "le mans ultimate" in name:
+                        game_running = True
+                        logical_cpus = psutil.cpu_count(logical=True) or 1
+                        lmu_cpu = float(process.cpu_percent(interval=0.1)) / logical_cpus
+                        memory_info = process.info.get("memory_info")
+                        if memory_info:
+                            lmu_ram_mb = float(memory_info.rss) / 1024 / 1024
+                        break
+                except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                    continue
+            try:
+                readings = []
+                sensors = psutil.sensors_temperatures() or {}
+                for entries in sensors.values():
+                    readings.extend(entry.current for entry in entries if entry.current is not None)
+                if readings:
+                    cpu_temperature = float(max(readings))
+            except (AttributeError, NotImplementedError, OSError):
+                cpu_temperature = None
+
+            if os.name == "nt":
+                nvidia_smi = None
+                for candidate in (
+                    Path(os.environ.get("WINDIR", r"C:\Windows")) / "System32" / "nvidia-smi.exe",
+                    Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "NVIDIA Corporation" / "NVSMI" / "nvidia-smi.exe",
+                    Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "NVIDIA Corporation" / "NVSMI" / "nvidia-smi.exe",
+                ):
+                    if candidate.is_file():
+                        nvidia_smi = str(candidate)
+                        break
+                try:
+                    if nvidia_smi:
+                        result = subprocess.run(
+                        [
+                            nvidia_smi,
+                            "--query-gpu=temperature.gpu,utilization.gpu,memory.used",
+                            "--format=csv,noheader,nounits",
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=4,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                        if result.returncode == 0:
+                            values = [part.strip() for part in result.stdout.strip().splitlines()[0].split(",")]
+                            if len(values) == 3:
+                                gpu_temperature_candidate = float(values[0])
+                                if gpu_temperature is None and 1 < gpu_temperature_candidate < 150:
+                                    gpu_temperature = gpu_temperature_candidate
+                                gpu_percent = float(values[1])
+                                gpu_vram_mb = float(values[2])
+                except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+                    pass
+
+                try:
+                    result = subprocess.run(
+                        [
+                            "powershell.exe",
+                            "-NoProfile",
+                            "-Command",
+                            "$gpu=@(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'engtype_(3D|Compute)' } | Measure-Object -Property UtilizationPercentage -Sum); "
+                            "$mem=@(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory -ErrorAction SilentlyContinue | Sort-Object DedicatedUsage -Descending | Select-Object -First 1); "
+                            "[PSCustomObject]@{ usage = if ($gpu.Count -and $gpu[0].Count) { [Math]::Round([double]$gpu.Sum, 1) } else { $null }; vram = if ($mem.Count) { [Math]::Round([double]$mem[0].DedicatedUsage / 1048576, 1) } else { $null } } | ConvertTo-Json -Compress",
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=6,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                    if result.returncode == 0:
+                        data = json.loads(result.stdout.strip())
+                        if gpu_percent is None and data.get("usage") is not None:
+                            gpu_percent = max(0.0, min(100.0, float(data.get("usage") or 0)))
+                        if gpu_vram_mb is None and data.get("vram") is not None:
+                            gpu_vram_mb = max(0.0, float(data.get("vram") or 0))
+                except (OSError, ValueError, json.JSONDecodeError, subprocess.TimeoutExpired):
+                    pass
+
+                try:
+                    sensor_script = (
+                        "$namespaces=@('root/LibreHardwareMonitor','root/OpenHardwareMonitor');"
+                        "$sensorRows=@();"
+                        "foreach($namespace in $namespaces){"
+                        " try{$sensorRows += Get-CimInstance -Namespace $namespace -ClassName Sensor -ErrorAction Stop | Where-Object {$_.SensorType -eq 'Temperature'} }catch{}"
+                        "};"
+                        "$cpu=@($sensorRows | Where-Object { $_.Parent -match 'cpu' -and [double]$_.Value -gt 1 -and [double]$_.Value -lt 150 } | Sort-Object Value -Descending | Select-Object -First 1);"
+                        "$gpu=@($sensorRows | Where-Object { $_.Parent -match 'gpu' -and $_.Name -notmatch 'Memory|Hot Spot|Junction' -and [double]$_.Value -gt 1 -and [double]$_.Value -lt 150 } | Sort-Object Value -Descending | Select-Object -First 1);"
+                        "[PSCustomObject]@{cpu=if($cpu.Count){[double]$cpu[0].Value}else{$null};gpu=if($gpu.Count){[double]$gpu[0].Value}else{$null}} | ConvertTo-Json -Compress"
+                    )
+                    result = subprocess.run(
+                        ["powershell.exe", "-NoProfile", "-Command", sensor_script],
+                        capture_output=True,
+                        text=True,
+                        timeout=6,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                    if result.returncode == 0:
+                        data = json.loads(result.stdout.strip())
+                        if data.get("cpu") is not None:
+                            cpu_temperature = float(data["cpu"])
+                        if gpu_temperature is None and data.get("gpu") is not None:
+                            gpu_temperature = float(data["gpu"])
+                except (OSError, ValueError, json.JSONDecodeError, subprocess.TimeoutExpired):
+                    pass
+
+        elif os.name == "nt":
+            result = subprocess.run(
+                ["tasklist", "/FI", "IMAGENAME eq Le Mans Ultimate.exe", "/FO", "CSV", "/NH"],
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=4,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            game_running = "Le Mans Ultimate.exe" in result.stdout
+
+        connected = False
+        if game_running:
+            try:
+                from pyLMUSharedMemory import lmu_data
+                shared_map = mmap.mmap(
+                    -1,
+                    ctypes.sizeof(lmu_data.LMULayout),
+                    tagname=lmu_data.LMUConstants.LMU_SHARED_MEMORY_FILE,
+                    access=mmap.ACCESS_READ,
+                )
+                shared_map.close()
+                connected = True
+            except (OSError, ImportError, AttributeError, TypeError, ValueError):
+                connected = False
+
+        if connected:
+            message = "Conectado ao LMU"
+        elif game_running:
+            message = "LMU aberto; telemetria indisponível"
+        else:
+            message = "LMU não está aberto"
+
+        return {
+            "connected": connected,
+            "game_running": game_running,
+            "message": message,
+            "cpu_percent": cpu_percent,
+            "ram_percent": ram_percent,
+            **self._usage.sample(psutil),
+            "lmu_cpu_percent": lmu_cpu,
+            "lmu_ram_mb": lmu_ram_mb,
+            "gpu_percent": gpu_percent,
+            "gpu_vram_mb": gpu_vram_mb,
+            "cpu_temperature_c": cpu_temperature,
+            "gpu_temperature_c": gpu_temperature,
+            "gpu_temperatures": temperatures,
         }
 
     def set_start_on_open(self, enabled: bool) -> dict:
@@ -216,6 +530,7 @@ def main() -> None:
     db_path = root / "data" / "wolf_telemetry.db"
     dashboard.ensure_db(db_path)
     controller = DesktopController(root, db_path)
+    controller._hud.configure()
     if controller.start_on_open:
         controller.start_recording()
     dashboard.HTML = dashboard.HTML.replace("</body>", DESKTOP_UI + "</body>")
@@ -224,18 +539,24 @@ def main() -> None:
     server_thread = threading.Thread(target=server.serve_forever, daemon=True)
     server_thread.start()
 
+    controller._url = f"http://127.0.0.1:{server.server_port}"
     window = webview.create_window(
-        "Wolf Telemetry",
+        "Wolf Telemetry v2.22",
         f"http://127.0.0.1:{server.server_port}",
         width=1440,
         height=920,
-        min_size=(960, 640),
+        min_size=(640, 480),
         background_color="#0b1523",
         js_api=controller,
     )
     try:
+        def close_overlay():
+            if getattr(controller,'_overlay',None):
+                controller._overlay.destroy()
+        window.events.closed += close_overlay
         webview.start()
     finally:
+        controller._hud.close()
         controller.stop_recording()
         server.shutdown()
         server.server_close()
@@ -243,4 +564,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    import multiprocessing
+    multiprocessing.freeze_support()
     main()

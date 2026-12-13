@@ -1,0 +1,457 @@
+<!doctype html><meta charset=utf-8><style>
+html:not(.overlay){background:#080e18;color-scheme:dark}
+html:not(.overlay) body{background:#080e18;padding:10px 12px}
+#info{color:#36dcb6}#notice{color:#f5bf62;margin-top:6px}
+[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;color:#e6f2ff;font:14px/1.5 Segoe UI,sans-serif;color-scheme:dark}
+h1,h3{margin:5px 0 12px}small,label,summary{color:#9cb6cd}strong,summary{color:#36dcb6}
+section,details,#hud{background:#101c2a;padding:14px;border:1px solid #28415b;border-radius:13px;margin:10px 0}
+select,input,button{background:#192c40;color:inherit;border:1px solid #36536c;border-radius:7px;padding:6px;max-width:100%;margin:3px}
+button,summary{cursor:pointer}button:hover{border-color:#36dcb6}canvas{width:100%;display:block;cursor:crosshair}
+#capture{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:8px 0 16px}
+#capture input{accent-color:#36dcb6;width:19px;height:19px;vertical-align:middle}
+#capture label{cursor:pointer;color:#e6f2ff;font-weight:600}
+.reading{display:flex;gap:6px 18px;flex-wrap:wrap;font-size:13px;font-variant-numeric:tabular-nums;margin:6px 0}
+.reading small{font-size:13px}#plots canvas{touch-action:pan-y}
+#plots section{padding:12px 16px}
+#hud{margin:0;font-variant-numeric:tabular-nums;padding:9px;line-height:1.65;overflow:hidden}
+#hud b{font-size:18px}pre{white-space:pre-wrap}td,th{text-align:left;padding:4px 12px;border-bottom:1px solid #294059}
+</style>
+<div id=hud hidden></div>
+<main id=app>
+<small>WOLF TELEMETRY　 /　 LMU</small><h1>Dinâmica Veicular</h1>
+<div id=capture><label><input id=dynamicMode type=checkbox disabled> Captura dinâmica</label>
+<strong id=modeStatus>Verificando…</strong><small>Até 100 Hz • A gravação normal continua com a captura dinâmica desligada.</small></div>
+<details><summary>Plataforma experimental e overlay</summary>
+<div id=options></div><button id=openHud>Abrir overlay</button>
+<small>Arraste para mover • Alt+F4 fecha • Sem sinal em cinza. Índice de treino, não autoriza frear.</small></details>
+<section><div id=pick></div><button id=refresh>Atualizar</button><button id=reset>Volta inteira</button>
+<select id=turn></select> <span id=info></span><div id=notice></div>
+<canvas id=map width=960 height=174></canvas><small>Clique no traçado ou arraste nos gráficos para ampliar. Linha tracejada indica referência. Fases estimadas pela posição dos pedais e do volante.</small></section>
+<section><h3>Lift-to-Brake</h3><div id=report></div></section>
+<details><summary>Laboratório de setup</summary>
+<p>Registre ajustes ou importe o SVM no Histórico. Compare o mesmo trecho com combustível, pneus, velocidade de entrada e pista semelhantes. Uma associação entre ajuste e resultado não comprova causa.</p><div id=lab></div></details>
+<details><summary>Academia • Como ler uma frenagem</summary>
+<p>Pitch é a inclinação do nariz. Pitch Rate mede quantos graus ela muda por segundo. Roll é a inclinação lateral e Yaw é o giro que muda a direção do carro.</p>
+<p>Ao desacelerar, aumenta a parcela de carga nos pneus dianteiros. Mesmo quando o nariz para de descer, a carga pode continuar alta. Os amortecedores resistem ao movimento de compressão (bump) e extensão (rebound). Observe inversões repetidas de velocidade após a aplicação.</p>
+<p>Em uma reta conhecida, alivie o acelerador e aumente o freio de forma contínua. Compare o tempo do trecho. Uma espera longa com ambos os pedais soltos pode custar tempo. No trail braking, alivie gradualmente conforme aumenta o esterço. Procure picos de yaw e oscilações de carga na entrada, conferindo também zebras e ABS.</p>
+<label>Simulação ilustrativa • intervalo <input type=range id=delay min=0 max=600 value=120></label><output id=ms></output>
+<label>Rampa de freio <input type=range id=ramp min=50 max=500 value=200></label>
+<canvas id=lesson width=900 height=130></canvas>Verde • acelerador　Rosa • freio　Azul • movimento ilustrativo do nariz</details>
+<div id=plots></div></main>
+<script>
+const $=id=>document.getElementById(id), num=Number.isFinite, abs=Math.abs,
+ fmt=(x,n=1)=>num(x)?x.toFixed(n):'—', diff=(a,b)=>num(a)&&num(b)?a-b:null,
+ mean=a=>a.length&&a.every(num)?a.reduce((s,x)=>s+x,0)/a.length:null,
+ peak=a=>a.length&&a.every(num)?a.reduce((x,y)=>abs(x)>abs(y)?x:y):null,
+ get=async url=>{let r=await fetch('/api/'+url);if(!r.ok)throw Error('Falha ao consultar o banco');return r.json()},
+ params=new URLSearchParams(location.search),live=params.has('live')
+const wheels=['fl','fr','rl','rr'], damp=wheels.map(k=>'u'+k)
+function analyze(data,opt){
+ let a=[],events=[],prev,filtered,base,lift,zero,start,release,quiet,sign,osc=[],armed=false
+ for(let row of data.rows){
+  let p=Object.fromEntries(data.keys.map((k,i)=>[k,row[i]]))
+  if(!num(p.t))continue
+  let dt=diff(p.t,prev?.t)
+  if(!(dt>0&&dt<=.35)){
+   prev=filtered=base=lift=zero=start=release=sign=null;osc=[];armed=false
+  }
+  let loads=wheels.map(k=>p[k]),total=mean(loads)
+  if(total===0)for(let k of wheels)p[k]=null
+  if(p.df===0&&p.dr===0&&p.v>72)p.df=p.dr=null
+  if(total>0&&loads.every(x=>x>=0)){p.F=25*(p.fl+p.fr)/total;p.R=100-p.F}
+  if(p.front===0&&p.rear===0)p.front=p.rear=null
+  let heights=wheels.map(k=>p['h'+k])
+  p.rakeMM=heights.every(num)&&heights.some(x=>x!==0)
+   ?(p.hrl+p.hrr-p.hfl-p.hfr)/2:diff(p.rear,p.front)
+  if(opt.wb>0&&num(p.rakeMM))p.rake=Math.atan(p.rakeMM/opt.wb)*180/Math.PI
+  if(prev){
+   let f=dt/(.04+dt)
+   for(let k of wheels){
+    let delta=diff(p['s'+k],prev['s'+k])
+    if(num(delta))p['u'+k]=(prev['u'+k]??delta/dt)*(1-f)+f*delta/dt
+   }
+   let raw=[p.pitch,...damp.map(k=>p[k]),p.gy,prev.pitch,prev.gy]
+   if(raw.every(num)&&dt<.11){
+    p.partial=!num(p.F)||!num(prev.F)
+    if(p.partial!==prev.partial)filtered=null
+    let dir=abs(p.pitch)>.6?Math.sign(p.pitch):sign
+    if(sign&&dir!==sign)osc.push(p.t)
+    sign=dir;osc=osc.filter(t=>t>p.t-.6)
+    let change=p.partial?0:mean(wheels.map(k=>abs(p[k]-prev[k])))/total/dt
+    let penalty=abs(p.pitch)*4+abs(p.pitch-prev.pitch)/dt*.22+mean(damp.map(k=>abs(p[k])))*.24+change*3+abs(p.gy-prev.gy)/dt*1.5+osc.length*8
+    filtered=(filtered??penalty)*(1-f)+penalty*f
+    p.score=Math.max(0,100-filtered*Math.max(.01,opt.sensitivity))
+    p.flip=osc.at(-1)===p.t?1:0
+   }else filtered=null
+  }
+  a.push(p)
+  if(![p.gas,p.brake,p.v].every(num)){start=base=lift=zero=null;armed=false;prev=p;continue}
+  if(p.pit){armed=false;start=base=lift=zero=null;prev=p;continue}
+  if(p.brake<3&&!start)armed=true
+  if(!start&&p.gas>=15&&(!base||p.gas>=base.gas||zero)){base=p;lift=zero=null}
+  if(base&&base.gas-p.gas>=3&&!lift)lift=p
+  if(lift&&p.gas<=2&&!zero)zero=p
+  if(p.gas>5&&zero)base=zero=lift=null
+  if(zero&&p.t-zero.t>3)base=zero=lift=null
+  p.wait=zero?(p.t-zero.t)*1000:null
+  p.phase=p.brake>=3?'Frenagem':p.gas>=5?'Aceleração':'Coasting'
+  if(lift&&p.t-lift.t>4)base=lift=zero=null
+  if(armed&&!start&&p.brake>=6){
+   start={p,i:a.length-1,lift,zero,before:lift||prev};armed=false;release=null
+   base=zero=lift=null
+  }
+  if(start){
+   let e=start
+   p.wait=e.p.wait
+   if(p.brake<3)release??=p;else release=null
+   if(release&&p.t-release.t>=.08){
+    let b=a.slice(e.i).filter(x=>x.t<=release.t),top=b.reduce((x,y)=>x.brake>=y.brake?x:y)
+    let min=b.reduce((x,y)=>x.v<y.v?x:y)
+    if(release.t-e.p.t>=.15&&top.brake>=12&&e.p.v-min.v>=4&&e.p.v>=25){
+     quiet=null
+     let stable=null,trail=0,absMs=0
+     b.forEach((x,i)=>{
+      let h=i?x.t-b[i-1].t:0
+      if(x.abs===1)absMs+=h*1000
+      if(x.t>top.t&&x.brake<top.brake*.95&&abs(x.steer)>8&&x.brake>=3){x.phase='Trail braking';trail+=h*1000}
+      else if(x.t>top.t)x.phase='Liberação'
+      if(num(x.score)&&x.score>=opt.green)quiet??=x.t;else quiet=null
+      if(quiet!=null&&x.t-quiet>=.2)stable??=(quiet-e.p.t)*1000
+     })
+     let loaded=b.filter(x=>num(x.F)).sort((x,y)=>y.F-x.F)[0]
+     let shift=e.lift&&num(e.lift.gear)&&e.lift.gear!==e.p.gear
+     events.push({shift,gap:e.p.gap,d:e.p.d,t:e.p.t,lift:e.lift?.t,zero:e.zero?.t,wait:e.p.wait,
+      distance:diff(e.p.d,e.zero?.d),ramp:(top.t-e.p.t)*1000,pressure:top.brake,
+      pitch:peak(b.map(x=>x.pitch)),osc:b.every(x=>num(x.flip))?b.reduce((s,x)=>s+x.flip,0):null,
+      before:e.before?.F,load:loaded?.F,rate:loaded?.t>e.p.t&&num(e.p.F)?(loaded.F-e.p.F)/(loaded.t-e.p.t):null,
+      spring:b.every(x=>damp.every(k=>num(x[k])))?damp.reduce((n,k)=>{
+       let sign=0
+       for(let x of b)if(abs(x[k])>12){let dir=Math.sign(x[k]);if(sign&&sign!==dir)n++;sign=dir}
+       return n
+      },0):null,
+      damper:peak(b.map(x=>peak(damp.map(k=>x[k])))),v:e.p.v,min:min.v,
+      abs:b.every(x=>num(x.abs))?absMs:null,stable,release:(release.t-top.t)*1000,
+      trail:b.every(x=>num(x.steer))?trail:null,end:release.t,exit:release.d})
+    }
+    start=null;armed=true
+   }
+  }
+  prev=p
+ }
+ for(let i=0;i<events.length;i++){
+  let e=events[i],next=events[i+1]?.t??Infinity
+  let out=a.filter(x=>x.t>=e.end&&x.t<Math.min(next,e.end+4)),gas=out.find(x=>x.gas>=10)
+  if(gas)e.return=(gas.t-e.end)*1000
+  for(let x of out){if(num(x.v))e.min=Math.min(e.min,x.v);if(x===gas)break}
+ }
+ return {a,events}
+}
+const settings={width:['Largura',360],height:['Altura',290],x:['X',40],y:['Y',100],opacity:['Opacidade %',85],hz:['Hz (1–10)',6],green:['Verde ≥',75],yellow:['Amarelo ≥',45],sensitivity:['Sensibilidade',1],wb:['Entre-eixos mm (rake)',0],color:['Traço','#36dcb6'],accent:['Destaque','#ff829e']}
+const parts=['Pitch atual','Último pico','Gráfico','Estabilidade','Intervalo','Carga','Alturas','Suspensão','ABS','Referência']
+const read=()=>JSON.parse(localStorage.wolfDynamics||'{}')
+let opt={...Object.fromEntries(Object.entries(settings).map(([k,v])=>[k,v[1]])),...read()}
+const colors=()=>[opt.color,opt.accent,'#71afff','#fbc764']
+function line(c,points,color,dash=false){
+ c.strokeStyle=color;c.lineWidth=2;c.setLineDash(dash?[6,5]:[]);c.beginPath()
+ let move=true
+ for(let [x,y] of points){
+  if(!num(x)||!num(y)){move=true;continue}
+  if(move)c.moveTo(x,y);else c.lineTo(x,y)
+  move=false
+ }
+ c.stroke();c.setLineDash([])
+}
+function nearest(a,d,key='d'){
+ if(!num(d))return
+ let best
+ for(let p of a)if(num(p[key])&&(!best||abs(p[key]-d)<abs(best[key]-d)))best=p
+ return best
+}
+function match(events,d){
+ let e=nearest(events,d)
+ if(e&&abs(e.d-d)<85)return e
+}
+const api=(id,lap)=>get('dynamics?id='+id+'&lap='+lap)
+let refKey,refEvents=[],lastEvent,lastLap
+async function updateHud(){
+ let h=$('hud')
+ try{
+ Object.assign(opt,read())
+ let data=await get('dynamics?live=1')
+ if(!data.rows.length){h.textContent=data.disabled?'● WOLF　Captura dinâmica desligada':'● WOLF　Aguardando dados do LMU';h.style.color='#9cacbc';lastEvent=null;return}
+ let {a,events}=analyze(data,opt),p=a.at(-1)
+ if(data.sid!==lastLap){lastEvent=null;lastLap=data.sid}
+ lastEvent=events.at(-1)||lastEvent
+ let e=lastEvent,key=[opt.sid,opt.ref,opt.refSid].join('/')
+ if(refKey!==key&&opt.ref&&opt.sid==data.sid){
+  refEvents=analyze(await api(opt.refSid,opt.ref),opt).events;refKey=key
+ }
+ let r=opt.sid==data.sid?match(refEvents,e?.d):null
+ let color=!num(p.score)?'#94a3b8':p.score>=opt.green?'#36dcb6':p.score>=opt.yellow?'#ffcf55':'#ff596c'
+ let speed=mean([p.ufl,p.ufr])
+ let lines=['Pitch <b>'+fmt(p.pitch)+' °/s</b>','Pico '+fmt(e?.pitch)+' °/s','<canvas id=spark width=320 height=45></canvas>',
+ '<b style="color:'+color+'">● '+fmt(p.score,0)+'%</b> experimental'+(p.partial?' parcial':''),'Lift → freio '+fmt(p.wait??e?.wait,0)+' ms',
+ 'Carga D/T '+fmt(p.F)+' / '+fmt(p.R)+'%','Altura D/T '+fmt(p.front)+' / '+fmt(p.rear)+' mm',
+ 'Susp. dianteira est. '+fmt(speed)+' mm/s '+(speed>1?'compressão':speed< -1?'extensão':''),'ABS '+(p.abs===1?'ATIVO':p.abs===0?'off':'—'),
+ 'Δ ref. '+fmt(diff(e?.wait,r?.wait),0)+' ms']
+ h.style.background='rgba(9,20,34,'+opt.opacity/100+')';h.style.color=opt.color
+ h.innerHTML=lines.filter((_,i)=>opt['show'+i]!==false).join('　')
+ if($('spark'))line($('spark').getContext('2d'),a.map(x=>[320+(x.t-p.t)*80,num(x.pitch)?22-x.pitch*1.8:null]),opt.accent)
+ }catch(err){h.textContent='Sem sinal • '+err.message}
+ finally{setTimeout(updateHud,1000/Math.max(1,Math.min(10,opt.hz)))}
+}
+const groups=[
+ ['Pedais %','gas','brake'],['Pitch °/s • ângulo °','pitch','angle'],['Alturas D/T mm','front','rear'],
+ ['Amortecedores estimados mm/s','ufl','ufr','url','urr'],['Carga D/T %','F','R'],['G longitudinal / lateral / vertical','gy','gx','gz'],
+ ['ABS','abs'],['Velocidade km/h','v'],['Yaw / Roll °/s','yaw','roll'],['Volante estimado °','steer'],
+ ['Pneus N',...wheels],['Pressão relativa %','pfl','pfr','prl','prr'],['Downforce D/T N','df','dr'],
+ ['Rake • traseira − dianteira (mm)','rakeMM'],['Estabilidade experimental %','score']]
+const metrics={gap:'Intervalo na classificação s',lift:'Início do alívio s',zero:'Acelerador ≤2% s',t:'Freio s',wait:'Intervalo ms',distance:'Transição m',d:'Ponto m',ramp:'Até pico ms',pressure:'Pico pedal %',pitch:'Pico °/s',spring:'Inversões suspensão est.',osc:'Inversões pitch',damper:'Pico suspensão est. mm/s',before:'Dianteira antes %',load:'Máx. dianteira %',rate:'Transferência p.p./s',v:'Entrada km/h',min:'Mínima km/h',abs:'ABS ms',stable:'Estabilização est. ms',release:'Do pico à soltura ms',trail:'Trail est. ms',return:'Retomada ms',segment:'Trecho s'}
+let A,B,sessions,lo,hi,token=0
+function table(fields,a={},b={}){
+ return '<table><tr><th>Medida</th><th>Atual</th><th>Ref.</th><th>Δ</th></tr>'+Object.entries(fields).map(([k,l])=>{
+ let n=['t','zero','lift','segment'].includes(k)?3:2
+ return '<tr><td>'+l+'</td><td>'+fmt(a[k],n)+'</td><td>'+fmt(b[k],n)+'</td><td>'+fmt(diff(a[k],b[k]),n)+'</td></tr>'
+ }).join('')+'</table>'
+}
+function duration(a){
+ let l=nearest(a,lo),r=nearest(a,hi)
+ if(l&&r&&abs(l.d-lo)<15&&abs(r.d-hi)<15&&r.t>l.t)return r.t-l.t
+}
+function draw(e){
+ let a=A.a.filter(p=>num(p.d)&&p.d>=lo&&p.d<=hi),b=B.a.filter(p=>num(p.d)&&p.d>=lo&&p.d<=hi)
+ let r=match(B.events,e?.d),seg=duration(A.a),ref=duration(B.a)
+ let note=e?.gap<1&&num(e.gap)?'Possível tráfego • menos de 1 s para o carro à frente na classificação.':e?.shift?'Troca de marcha durante o alívio. Compare outra passagem.':!r?'Sem frenagem correspondente em até 85 m.':e.wait>r.wait+70&&num(r.wait)&&num(seg)&&num(ref)&&seg>ref?'O intervalo maior coincidiu com perda neste trecho. Teste reduzir a espera mantendo o ponto de frenagem.':num(r.abs)&&e.abs>r.abs+100?'Mais tempo em ABS. Compare a rampa de pressão com pneus e pista semelhantes.':'Compare mínima e retomada antes de alterar a técnica.'
+ $('report').innerHTML=(e?note:'Escolha uma frenagem para ver as fases.')+table(e?metrics:{segment:metrics.segment},{...e,segment:seg},{...r,segment:ref})+'<small>Tempos absolutos no relógio do LMU. Δ do trecho positivo indica perda. Tráfego e trocas não são classificados com certeza.</small>'
+ $('plots').replaceChildren()
+ let drag
+ const readers=[]
+ const channels={gas:'Acelerador',brake:'Freio',pitch:'Pitch rate',angle:'Ângulo',front:'Dianteira',rear:'Traseira',F:'Dianteira',R:'Traseira',gy:'Longitudinal',gx:'Lateral',gz:'Vertical',v:'Velocidade',abs:'ABS',yaw:'Yaw',roll:'Roll',steer:'Volante',df:'Dianteira',dr:'Traseira',score:'Estabilidade',rakeMM:'Diferença',rake:'Ângulo'}
+ for(let k of wheels)for(let prefix of ['','u','p','h'])channels[prefix+k]=({fl:'Diant. esq.',fr:'Diant. dir.',rl:'Tras. esq.',rr:'Tras. dir.'})[k]
+ function inspect(d){
+  let p=nearest(a,d),q=nearest(b,d)
+  if(q&&abs(q.d-d)>15)q=null
+  for(let update of readers)update(p,q)
+ }
+ const charts=groups.slice()
+ if(a.some(p=>num(p.hfl)))charts.splice(3,0,['Altura por roda mm','hfl','hfr','hrl','hrr'])
+ if(opt.wb>0)charts.splice(-1,0,['Rake estimado °','rake'])
+ for(let [label,...keys] of charts){
+  let box=document.createElement('section'),el=document.createElement('canvas')
+  box.textContent=label
+  let readout=document.createElement('div')
+  readout.className='reading'
+  box.append(readout)
+  if(keys[0]==='rakeMM'&&!(opt.wb>0))box.append('Informe o entre-eixos nas opções para ver também o ângulo.')
+  if(keys[0]==='score'&&a.some(p=>p.partial))box.append(' • Parcial, sem carga dos pneus')
+  box.append(el);el.style.background='linear-gradient(to right,transparent var(--cursor,0px),#ffffff66 var(--cursor,0px),transparent calc(var(--cursor,0px) + 2px))';$('plots').append(box);el.width=960;el.height=105
+  let c=el.getContext('2d'),min=Infinity,max=-Infinity
+  for(let set of [a,b])for(let p of set)for(let k of keys)if(num(p[k])){min=Math.min(min,p[k]);max=Math.max(max,p[k])}
+  c.fillStyle='#98b2cb';c.font='13px Segoe UI'
+  if(!num(min)||((keys[0]==='fl'||keys[0]==='df')&&min===0&&max===0)){
+   el.hidden=true
+   readout.textContent=({fl:'O LMU não forneceu cargas individuais utilizáveis.',F:'A distribuição exige cargas individuais dos pneus.',df:'O LMU não forneceu downforce utilizável para este trecho.',steer:'Sem faixa de direção ou amostras de volante.',score:'Requer pitch, aceleração e suspensão em alta frequência.'})[keys[0]]||'Sem amostras deste canal no trecho.'
+   continue
+  }
+  let position=document.createElement('small')
+  readout.append(position)
+  let fields=keys.map((k,i)=>{
+   let field=document.createElement('span')
+   field.style.color=colors()[i]
+   readout.append(field)
+   return field
+  })
+  readers.push((p,q)=>{
+   position.textContent=fmt(p?.d)+' m • '+(p?.phase||'—')+(b.length?' • Atual / Ref.':'')
+   keys.forEach((k,i)=>{
+    let value=x=>k==='abs'?(x?.abs===1?'Ativo':x?.abs===0?'Inativo':'—'):fmt(x?.[k],2)
+    fields[i].textContent=channels[k]+' '+value(p)+(b.length?' / '+value(q):'')
+   })
+  })
+  let X=d=>65+885*(d-lo)/(hi-lo||1)
+  for(let i=0;i<=2;i++){c.fillText(fmt(max-(max-min)*i/2),0,14+i*36);line(c,[[65,10+i*36],[950,10+i*36]],'#20354a')}
+  for(let i=0;i<5;i++)c.fillText(fmt(lo+i*(hi-lo)/4,0)+' m',X(lo+i*(hi-lo)/4)-18,102)
+  keys.forEach((k,i)=>[b,a].forEach(set=>line(c,set.map(p=>[X(p.d),num(p[k])?82-72*(p[k]-min)/(max-min||1):null]),colors()[i],set===b)))
+  let dist=ev=>lo+Math.max(0,Math.min(1,(ev.offsetX/el.clientWidth*960-65)/885))*(hi-lo)
+  el.onpointerdown=ev=>{el.setPointerCapture(ev.pointerId);drag=dist(ev)}
+  el.onpointerup=ev=>{let d=dist(ev);if(num(drag)&&abs(d-drag)>5){lo=Math.min(d,drag);hi=Math.max(d,drag);draw(nearest(aEvents(),(hi+lo)/2))}drag=null}
+  el.onpointermove=ev=>{
+   inspect(dist(ev))
+   $('plots').style.setProperty('--cursor',ev.offsetX+'px')
+  }
+ }
+ let initial=e?.d??a[0]?.d
+ if(num(initial)){
+  inspect(initial)
+  $('plots').style.setProperty('--cursor',((65+885*(initial-lo)/(hi-lo||1))/9.6)+'%')
+ }
+}
+function aEvents(){return A.events.filter(e=>e.d>=lo&&e.d<=hi)}
+function focusEvent(e){
+ if(e){lo=Math.max(0,e.d-90);hi=Math.max(e.d+150,(e.exit??e.d)+90)}
+ else{lo=Infinity;hi=-Infinity;for(let p of A.a)if(num(p.d)){lo=Math.min(lo,p.d);hi=Math.max(hi,p.d)}}
+ $('turn').value=A.events.indexOf(e)
+ draw(e)
+}
+function mapTrack(){
+ let el=$('map'),c=el.getContext('2d'),a=A.a.filter(p=>num(p.x)&&num(p.z)&&num(p.d))
+ c.clearRect(0,0,960,174)
+ el.onclick=null;if(!a.length)return
+ let x=Infinity,z=Infinity,X=-Infinity,Z=-Infinity
+ for(let p of a){x=Math.min(x,p.x);X=Math.max(X,p.x);z=Math.min(z,p.z);Z=Math.max(Z,p.z)}
+ let s=Math.min(920/(X-x||1),150/(Z-z||1)),xy=p=>[480+(p.x-(X+x)/2)*s,87+(p.z-(Z+z)/2)*s]
+ line(c,a.map(xy),opt.color)
+ c.fillStyle=opt.accent;c.font='bold 14px Segoe UI'
+ A.events.forEach((e,i)=>{let p=nearest(a,e.d);if(p)c.fillText(i+1,...xy(p))})
+ el.onclick=ev=>{
+  let x=960*ev.offsetX/el.clientWidth,y=174*ev.offsetY/el.clientHeight
+  let dist=p=>Math.hypot(x-xy(p)[0],y-xy(p)[1])
+  let p=a.reduce((b,p)=>dist(p)<dist(b)?p:b)
+  focusEvent(nearest(A.events,p.d))
+ }
+}
+async function setup(id,lap){
+ let [manual,svm]=await Promise.all([get('setup?id='+id),get('setup/import?id='+id)])
+ let result={}
+ for(let [group,entries] of Object.entries(JSON.parse(svm.settings_json||'{}')))
+  for(let [k,v] of Object.entries(entries))if(/bump|rebound|spring|antiroll|rideheight|wing|bias|preload|sway|brakebalance/i.test(k))result[group+' '+k]=v.display
+ for(let x of manual.changes)if(x.lap<=+lap)result[x.part]=x.new_value+' '+x.unit
+ return result
+}
+function save(){localStorage.wolfDynamics=JSON.stringify(opt)}
+async function load(){
+ let id=++token
+ let [sid,lap,refSid,ref]=['sid','lap','refSid','ref'].map(k=>$(k).value)
+
+ $('notice').textContent=''
+ $('info').textContent='Lendo telemetria…'
+ if(!lap){
+  $('info').textContent='Sem voltas nesta sessão'
+  return
+ }
+ Object.assign(opt,{sid,lap,refSid,ref});save()
+ let [a,b,u,v]=await Promise.all([api(sid,lap),ref?api(refSid,ref):{rows:[]},setup(sid,lap),ref?setup(refSid,ref):{}])
+ if(id!==token)return
+ A=analyze(a,opt);B=analyze(b,opt)
+ let moving=A.a.some(p=>p.v>5)
+ let useful=A.a.length>1&&moving&&A.a.at(-1).t>A.a[0].t
+ $('map').hidden=!useful
+ $('map').nextElementSibling.hidden=!useful
+ $('turn').disabled=$('reset').disabled=!useful
+ if(!useful){
+  $('info').textContent='V'+lap+' • '+(A.a.length<2?'Amostras insuficientes':'Sem movimento suficiente')
+  $('report').textContent='Escolha uma volta cronometrada ou atualize após uma passagem em pista.'
+  for(let k of ['turn','plots','lab'])$(k).replaceChildren()
+  return
+ }
+ let absent=[]
+ if(!A.a.some(p=>num(p.F)))absent.push('carga dos pneus')
+ if(!A.a.some(p=>num(p.steer)))absent.push('ângulo do volante')
+ if(!A.a.some(p=>p.df||p.dr))absent.push('downforce')
+ $('notice').textContent=absent.length?'Sem sinal útil nesta volta para '+absent.join(', ')+'. ':''
+ if(A.a.some(p=>p.partial))$('notice').textContent+='Estabilidade parcial calculada sem a variação das cargas.'
+ let hz=(A.a.length-1)/diff(A.a.at(-1)?.t,A.a[0]?.t)
+ $('info').textContent=(a.old?'Histórico • resolução limitada • ':'')+fmt(hz)+' Hz efetivos • '+A.events.length+' frenagens'
+ $('lab').innerHTML=table({fuel:'Combustível inicial L',wear:'Pneus • fração média LMU',temp:'Pista °C',wet:'Umidade da pista'},A.a[0],B.a[0])
+ let pre=document.createElement('pre')
+ pre.textContent='Atual  /  referência\n'+[...new Set([...Object.keys(u),...Object.keys(v)])].map(k=>k+'   '+(u[k]??'—')+'  /  '+(v[k]??'—')).join('\n')
+ $('lab').append(pre)
+ $('turn').replaceChildren(new Option('Volta inteira',-1),...A.events.map((e,i)=>new Option('Frenagem '+(i+1)+' • '+fmt(e.d,0)+' m',i)))
+ mapTrack();focusEvent(A.events[0])
+}
+function defaultLaps(list){
+ let usable=list.filter(p=>p.samples>1&&p.vmax>5)
+ let timed=usable.filter(p=>p.seconds>0)
+ let best=timed.slice().sort((x,y)=>x.seconds-y.seconds)[0]
+ let current=timed.find(p=>p!==best)??best??usable.slice().sort((x,y)=>y.samples-x.samples)[0]??list[0]
+ return {best,current}
+}
+async function laps(current){
+ let list=await get('dynamics?list=1&id='+$(current?'sid':'refSid').value)
+ let {best,current:primary}=defaultLaps(list)
+ let el=$(current?'lap':'ref')
+ el.replaceChildren(...list.map(p=>{
+  let label=p.samples<2?'dados insuficientes':!(p.vmax>5)?'carro parado':p.seconds>0?fmt(p.seconds,3)+' s':'sem tempo válido'
+  return new Option('V'+p.lap+' • '+label+(p===best?' ★ melhor':''),p.lap)
+ }))
+ if(current&&primary)el.value=primary.lap
+ if(!current){el.prepend(new Option('Sem referência',''));el.value=best?.lap??''}
+}
+async function change(){
+ let target=sessions.find(s=>s.id==$('sid').value)
+ $('refSid').replaceChildren(...sessions.filter(s=>s.track===target.track&&s.car===target.car).map(option))
+ $('refSid').value=target.id
+ await Promise.all([laps(true),laps(false)]);await load()
+}
+function option(s){return new Option('#'+s.id+' '+s.track+' • '+s.car+' • '+s.started_at.slice(0,10),s.id)}
+let anim
+function lesson(){
+ let c=$('lesson').getContext('2d'),d=+$('delay').value,r=+$('ramp').value
+ $('ms').value=d+' ms • '+r+' ms'
+ c.clearRect(0,0,900,130)
+ for(let i=0;i<3;i++)line(c,Array.from({length:900},(_,x)=>{
+  let t=x*2-230-d,b=Math.max(0,Math.min(1,t/r,(1500-d-t)/360))
+  return [x,115-90*[Math.max(0,1-x/115),b,b*(.62+.26*Math.sin(t/50)*Math.exp(-t/280))][i]]
+ }),['#36dcb6','#ff829e','#71afff'][i])
+ cancelAnimationFrame(anim)
+ if($('lesson').offsetWidth){
+  let x=performance.now()/4%900
+  line(c,[[x,0],[x,125]],'#ffffff')
+  anim=requestAnimationFrame(lesson)
+ }
+}
+async function syncMode(write=false){
+ let input=$('dynamicMode')
+ input.disabled=true
+ try{
+  let state
+  if(write){
+   let res=await fetch('/api/dynamics/mode',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:input.checked})})
+   if(!res.ok)throw Error()
+   state=await res.json()
+  }else state=await get('dynamics/mode')
+  input.checked=state.enabled
+  $('modeStatus').textContent=state.enabled?'Ligada':'Desligada'
+  $('modeStatus').style.color=state.enabled?'#36dcb6':'#a6bbd1'
+ }catch{
+  if(write)input.checked=!input.checked
+  $('modeStatus').textContent='Falha ao consultar ou salvar a preferência'
+ }finally{input.disabled=false}
+}
+async function init(){
+ $('dynamicMode').onchange=()=>syncMode(true)
+ await syncMode()
+ for(let [k,[title,value]] of Object.entries(settings)){
+  let el=document.createElement('input');el.type=typeof value==='number'?'number':'color';el.style.width='72px';el.step='any';el.value=opt[k]
+  el.onchange=()=>{
+   if(el.type==='number'&&(!el.value||(['sensitivity','hz','width','height'].includes(k)&&+el.value<=0)||(['opacity','green','yellow'].includes(k)&&(+el.value<0||+el.value>100))||(k==='green'&&+el.value<=opt.yellow)||(k==='yellow'&&+el.value>=opt.green))){el.value=opt[k];return}
+   opt[k]=el.type==='number'?+el.value:el.value;save();if(A)load()}
+  $('options').append(title+' ',el)
+ }
+ $('options').append(document.createElement('br'))
+ parts.forEach((label,i)=>{
+  let el=document.createElement('input');el.type='checkbox';el.checked=opt['show'+i]!==false
+  el.onchange=()=>{opt['show'+i]=el.checked;save()}
+  $('options').append(el,label+' ')
+ })
+ $('openHud').onclick=async()=>{
+  let api=parent.pywebview?.api
+  if(api?.open_dynamics)await api.open_dynamics(opt.width,opt.height,opt.x,opt.y)
+  else window.open('/dynamics?live=1','hud','popup,width='+opt.width+',height='+opt.height+',left='+opt.x+',top='+opt.y)
+ }
+ $('delay').oninput=$('ramp').oninput=lesson;$('lesson').closest('details').ontoggle=lesson;lesson()
+ for(let [k,title] of Object.entries({sid:'Sessão',lap:'Volta',refSid:'Referência',ref:'Volta'})){
+  let el=document.createElement('select');el.id=k;$('pick').append(title,el)
+ }
+ sessions=(await get('sessions')).sessions
+ if(!sessions.length){$('info').textContent='Aguardando a primeira sessão';return}
+ $('sid').replaceChildren(...sessions.map(option))
+ if(sessions.some(s=>s.id==params.get('id')))$('sid').value=params.get('id')
+ $('sid').onchange=change;$('refSid').onchange=async()=>{await laps(false);await load()}
+ $('ref').onchange=$('lap').onchange=load;$('refresh').onclick=change
+ $('turn').onchange=()=>focusEvent(A.events[$('turn').value]);$('reset').onclick=()=>focusEvent()
+ await change()
+}
+if(live){document.documentElement.className="overlay";document.body.className='pywebview-drag-region';$('app').hidden=true;$('hud').hidden=false;updateHud()}
+else init().catch(e=>$('info').textContent=e.message)
+</script>

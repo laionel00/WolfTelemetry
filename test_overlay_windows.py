@@ -1,0 +1,109 @@
+"""Windows smoke test. Uses Tk events and a temporary layout, never moves the system pointer."""
+import ctypes
+import tempfile
+import tkinter as tk
+from pathlib import Path
+from unittest.mock import patch, Mock
+import overlays
+import wolf
+
+
+def check(folder, dragging):
+    settings = overlays.normalize({'locked':not dragging,'gear':{'on':True,'alpha':25,
+                                  **dict.fromkeys(overlays.GEAR_FIELDS,dragging)}})
+    settings['hide_paused'] = True
+    pipe = Mock()
+    pipe.poll.side_effect = iter([True]+[False]*200)
+    pipe.recv.return_value = settings,False
+    root = tk.Tk()
+    passed = []
+    def verify():
+        try:
+            window = root.winfo_children()[0]
+            canvas = window.winfo_children()[0]
+            assert (window.winfo_width(),window.winfo_height()) == ((206,100) if dragging else (76,89))
+            user = ctypes.windll.user32
+            hwnd = user.GetParent(window.winfo_id())
+            assert bool(user.GetWindowLongW(hwnd,-20)&32) == (not dragging)
+            gdi = ctypes.windll.gdi32
+            region = gdi.CreateRectRgn(0,0,0,0)
+            assert user.GetWindowRgn(hwnd,region)>0
+            assert not gdi.PtInRegion(region,0,0) and gdi.PtInRegion(region,50,50)
+            gdi.DeleteObject(region)
+            if dragging:
+                canvas.event_generate('<ButtonPress-1>',x=30,y=25)
+                canvas.event_generate('<B1-Motion>',x=300,y=200)
+                root.update_idletasks()
+                canvas.event_generate('<ButtonRelease-1>',x=30,y=25)
+            actual = [canvas.winfo_rootx(),canvas.winfo_rooty()]
+            saved = overlays.load(folder/'overlay_positions.json').get('gear')
+            print('edit' if dragging else 'locked',actual,saved)
+            assert actual == saved == [294,539]
+            passed.append(True)
+        finally:
+            for timer in root.tk.call('after','info'):
+                root.after_cancel(timer)
+            root.destroy()
+    def paused():
+        passed.append(root.winfo_children()[0].state()=='withdrawn')
+        sample['game']['game_phase']=5
+        sample['elapsed']+=1
+    def freeze():
+        sample['game']['game_phase']=9
+    root.after(160,freeze)
+    root.after(340,paused)
+    def enter_garage():
+        sample['game']['scoring']['in_garage']=True
+        settings['hide_paused']=False
+    def exit_garage():
+        passed.append(root.winfo_children()[0].state()=='withdrawn')
+        sample['game']['scoring'].update(in_garage=False,in_pits=True)
+        sample['elapsed']+=1
+    root.after(530,enter_garage)
+    root.after(720,exit_garage)
+    root.after(950,verify)
+    sample = wolf.mock(1)
+    sample['game']['scoring'].update(rpm=6700,limit=7000,in_pits=False)
+    with patch.object(overlays,'Rest',return_value=Mock(values={})), patch.object(tk,'Tk',return_value=root), patch('psutil.process_iter',return_value=[Mock(info={'name':'Le Mans Ultimate'})]), patch.object(wolf,'LiveReader') as reader:
+        reader.return_value.read.return_value = sample
+        overlays.run(pipe,folder)
+    assert passed == [True, True, True], passed
+
+
+def check_fuel(folder, locked):
+    settings = overlays.normalize({'locked':locked,'fuel':dict(on=True,low_tank=True,
+        tank_at=1,last=True,safety=.25,alpha=25)})
+    pipe = Mock()
+    pipe.poll.side_effect = iter([True]+[False]*300)
+    pipe.recv.return_value = settings,False
+    sample = wolf.mock(1)
+    sample.update(fuel_l=11.4)
+    raw={'fuel':{'expectedUsage':{'fuelConsumption':7.6}}}
+    root=tk.Tk()
+    states=[]
+    def observe(next_fuel):
+        states.append(root.winfo_children()[0].state())
+        sample['fuel_l']=next_fuel
+        sample['elapsed']+=.1
+    def finish():
+        observe(11.4)
+        for timer in root.tk.call('after','info'):
+            root.after_cancel(timer)
+        root.destroy()
+    for delay,value in [(180,7.6),(340,6),(500,11.4)]:
+        root.after(delay,observe,value)
+    root.after(660,finish)
+    with patch.object(overlays,'Rest',return_value=Mock(values=raw)), patch.object(tk,'Tk',return_value=root), patch('psutil.process_iter',return_value=[Mock(info={'name':'Le Mans Ultimate'})]), patch.object(wolf,'LiveReader') as reader:
+        reader.return_value.read.return_value = sample
+        overlays.run(pipe,folder)
+    print('fuel',locked,states)
+    assert states==['withdrawn','normal','normal','withdrawn'],states
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as tmp:
+        check(Path(tmp),True)
+        check(Path(tmp),False)
+
+        check_fuel(Path(tmp),False)
+        check_fuel(Path(tmp),True)
