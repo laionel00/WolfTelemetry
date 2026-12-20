@@ -1,2 +1,0 @@
-Atualizacao: Academia Wolf > Dicas de setup > Freios: pressao, balanco e trail braking.
-Seu banco SQLite nao esta neste ZIP. Copie a pasta data do projeto atual para preservar historico.

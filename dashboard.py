@@ -1,5 +1,7 @@
 """Wolf Telemetry dashboard etapa A; Python 3.10+, no third-party dependencies."""
 from __future__ import annotations
+import preferences
+import sys
 import argparse, json, sqlite3, webbrowser, math, re, logging
 from contextlib import closing
 from collections import defaultdict
@@ -35,6 +37,106 @@ def ensure_db(db):
         c.execute("""CREATE TABLE IF NOT EXISTS setup_snapshots(id INTEGER PRIMARY KEY,session_id INTEGER NOT NULL,lap INTEGER NOT NULL,captured_at TEXT NOT NULL DEFAULT (datetime('now')),endpoint TEXT NOT NULL,settings_json TEXT NOT NULL)""")
         merge_recent_fragmented_sessions(c, 12 * 60)
 
+def session_models(con):
+    """Resolve liveries only when their recorded model is unambiguous."""
+    models,known,entries={},{},{}
+    for sid,car in con.execute("SELECT id,car FROM sessions"):
+        name=(car or "").strip()
+        entries[sid]=name
+        for order in ("DESC","ASC"):
+            row=con.execute(f"""SELECT CASE WHEN json_valid(game_json)
+                THEN json_extract(game_json,'$.scoring.model') END
+                FROM samples WHERE session_id=? ORDER BY id {order} LIMIT 1""",(sid,)).fetchone()
+            model=str(row[0] or "").strip().rstrip(".") if row else ""
+            if model and model.casefold()!=name.casefold():
+                models[sid]=model
+                if name:known.setdefault(name.casefold(),set()).add(model)
+                break
+    for sid,name in entries.items():
+        options=known.get(name.casefold(),set())
+        if sid not in models and len(options)==1:
+            models[sid]=next(iter(options))
+    return models
+
+
+def storage_usage(db):
+    exe=Path(sys.executable) if getattr(sys,"frozen",False) else ROOT/"dist"/"WolfTelemetry.exe"
+    def size(path):
+        try:return path.stat().st_size
+        except OSError:return 0
+    app=size(exe)
+    database=sum(size(Path(str(db)+suffix)) for suffix in ("","-wal","-shm"))
+    return dict(app=app,database=database,total=app+database)
+
+
+def history_plan(con,mode):
+    if mode not in ("all","best_laps","best_sessions"):
+        raise ValueError("Modo de limpeza inválido")
+    con.execute("CREATE TEMP TABLE protected_laps(session_id INTEGER,lap INTEGER,PRIMARY KEY(session_id,lap))")
+    if mode!="all":
+        models=session_models(con)
+        best={}
+        for sid,track,car,lap,seconds in con.execute("""SELECT s.id,s.track,s.car,t.lap,t.lap_time
+            FROM sessions s JOIN lap_times t ON t.session_id=s.id
+            WHERE t.valid=1 AND t.lap_time>0 AND t.lap_time<3600 AND t.lap>0"""):
+            key=((track or "").strip().casefold() or sid,(models.get(sid) or car or "").strip().casefold() or sid)
+            candidate=(seconds,sid,lap)
+            if key not in best or candidate<best[key]:
+                best[key]=candidate
+        if not best:
+            raise ValueError("Nenhuma volta válida encontrada. Histórico mantido.")
+        con.executemany("INSERT OR IGNORE INTO protected_laps VALUES(?,?)",
+                        [(sid,lap) for _,sid,lap in best.values()])
+    con.execute("CREATE TEMP TABLE whole_sessions(id INTEGER PRIMARY KEY)")
+    if mode=="best_sessions":
+        con.executemany("INSERT OR IGNORE INTO whole_sessions VALUES(?)",[(sid,) for _,sid,_ in best.values()])
+        con.execute("""INSERT OR IGNORE INTO protected_laps SELECT session_id,lap FROM lap_times
+                       WHERE session_id IN (SELECT id FROM whole_sessions)""")
+    return dict(sessions=con.execute("SELECT count(*) FROM sessions").fetchone()[0],
+                timed=con.execute("SELECT count(*) FROM lap_times").fetchone()[0],
+                imports=con.execute("SELECT count(*) FROM coach_library WHERE payload IS NOT NULL").fetchone()[0],
+                kept=con.execute("SELECT count(DISTINCT session_id) FROM protected_laps").fetchone()[0],
+                laps=con.execute("SELECT count(*) FROM protected_laps").fetchone()[0],
+                whole=con.execute("SELECT count(*) FROM whole_sessions").fetchone()[0])
+
+
+def clear_history(con,mode,expected=None):
+    con.execute('BEGIN IMMEDIATE')
+    plan=history_plan(con,mode)
+    if expected is not None and plan!=expected:
+        raise ValueError("O histórico mudou. Confira a prévia novamente.")
+    for table in ('coach_pref','coach_library','session_flags'):
+        con.execute(f'DELETE FROM {table}')
+    for table in ('overlay_samples','dynamics','samples','lap_times'):
+        if mode=='all':
+            con.execute(f'DELETE FROM {table}')
+        elif mode=='best_sessions':
+            con.execute(f'DELETE FROM {table} WHERE session_id NOT IN (SELECT id FROM whole_sessions)')
+        else:
+            con.execute(f"""DELETE FROM {table} WHERE NOT EXISTS (SELECT 1 FROM protected_laps p
+                WHERE p.session_id={table}.session_id AND p.lap={table}.lap)""")
+    for table in ('setup_changes','setup_snapshots','imported_setups'):
+        con.execute(f'DELETE FROM {table} WHERE session_id NOT IN (SELECT id FROM whole_sessions)')
+    con.execute('DELETE FROM sessions WHERE id NOT IN (SELECT session_id FROM protected_laps)')
+    con.execute('UPDATE sessions SET sample_count=(SELECT count(*) FROM samples WHERE session_id=sessions.id)')
+    con.execute('DROP TABLE protected_laps')
+    con.execute('DROP TABLE whole_sessions')
+    return plan
+
+
+def clean_database(db,mode,expected):
+    with closing(sqlite3.connect(db,timeout=30)) as con:
+        with con:
+            result=clear_history(con,mode,expected)
+        # Deletion has committed. A busy reader or limited disk can defer compaction.
+        try:
+            con.execute('VACUUM')
+            result['compacted']=con.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0]==0
+        except sqlite3.Error:
+            result['compacted']=False
+    return result
+
+
 def parse_svm(raw):
     section='HEADER'; result={}
     for line in raw.splitlines():
@@ -53,7 +155,11 @@ def merge_recent_fragmented_sessions(con, window_seconds):
     for r in con.execute('SELECT id,started_at,ended_at,track,car,session_type FROM sessions ORDER BY started_at,id'):
         rows.append({'id':r[0],'started_at':r[1],'ended_at':r[2],'track':r[3],'car':r[4],'session_type':r[5]})
     groups=[]
+    protected={r[0] for r in con.execute(
+        "SELECT CAST(id AS INTEGER) FROM coach_library WHERE favorite=1 AND hidden=0 AND payload IS NULL")}
     for row in rows:
+        if row['id'] in protected:
+            continue
         if not row['track'] or not row['car']: continue
         try:
             started=datetime.datetime.fromisoformat(str(row['started_at']).replace('Z','+00:00'))
@@ -64,6 +170,10 @@ def merge_recent_fragmented_sessions(con, window_seconds):
             if keep['track']==row['track'] and keep['car']==row['car'] and keep['session_type']==row['session_type']:
                 keep_time=datetime.datetime.fromisoformat(str(keep['started_at']).replace('Z','+00:00'))
                 if abs((started-keep_time).total_seconds())<=window_seconds:
+                    last=con.execute('SELECT elapsed,lap FROM samples WHERE session_id=? ORDER BY id DESC LIMIT 1',(group[-1]['id'],)).fetchone()
+                    first=con.execute('SELECT elapsed,lap FROM samples WHERE session_id=? ORDER BY id LIMIT 1',(row['id'],)).fetchone()
+                    if last and first and ((first[0] or 0)+1<(last[0] or 0) or (first[1] or 0)<(last[1] or 0)):
+                        continue
                     match=group
                     break
         if match is None:
@@ -83,7 +193,7 @@ def merge_recent_fragmented_sessions(con, window_seconds):
                     elif existing[0] is None and lt[1] is not None:
                         con.execute('UPDATE lap_times SET lap_time=?,sector1=?,sector2=?,sector3=?,valid=?,captured_at=? WHERE session_id=? AND lap=?',(lt[1],lt[2],lt[3],lt[4],lt[5],lt[6],keep_id,lt[0]))
                 con.execute('DELETE FROM lap_times WHERE session_id=?',(source_id,))
-            for table in ('dynamics','samples','setup_changes','setup_snapshots'):
+            for table in ('overlay_samples','dynamics','samples','setup_changes','setup_snapshots'):
                 if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():
                     con.execute(f'UPDATE {table} SET session_id=? WHERE session_id=?',(keep_id,source_id))
             if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_flags'").fetchone():
@@ -102,7 +212,10 @@ def merge_recent_fragmented_sessions(con, window_seconds):
 def sql_sessions(db):
     if not db.exists(): return []
     with closing(connect(db)) as con:
-        return [dict(r) for r in con.execute('''SELECT s.*, COALESCE((SELECT favorite FROM session_flags f WHERE f.session_id=s.id),0) AS favorite, (SELECT COUNT(*) FROM samples x WHERE x.session_id=s.id) AS real_count,
+        models=session_models(con)
+        return [dict(r,model=models.get(r['id'])) for r in con.execute('''SELECT s.*,
+               (SELECT MIN(lap_time) FROM lap_times t WHERE t.session_id=s.id AND valid=1 AND lap>0 AND lap_time>0 AND lap_time<3600) AS best_time,
+               (SELECT COUNT(*) FROM lap_times t WHERE t.session_id=s.id AND valid=1 AND lap>0 AND lap_time>0 AND lap_time<3600) AS valid_count, COALESCE((SELECT favorite FROM session_flags f WHERE f.session_id=s.id),0) AS favorite, (SELECT COUNT(*) FROM samples x WHERE x.session_id=s.id) AS real_count,
                (SELECT MIN(lap) FROM samples x WHERE x.session_id=s.id) AS first_lap,
                (SELECT MAX(lap) FROM samples x WHERE x.session_id=s.id) AS last_lap,
                (SELECT MAX(speed_kmh) FROM samples x WHERE x.session_id=s.id) AS max_speed
@@ -244,7 +357,7 @@ def track_lap(db, sid, lap):
                 vals=[v for v in vals if _finite(v)]
                 return round(sum(vals)/len(vals),3) if vals else None
             susp=avg('suspension_deflection_m')
-            points.append({'x':round(x,2),'z':round(z,2),'t':row['elapsed'],'speed':row['speed_kmh'],
+            points.append({'edge':sc.get('edge'),'lateral':sc.get('lateral'),'x':round(x,2),'z':round(z,2),'t':row['elapsed'],'speed':row['speed_kmh'],
                 'brake':row['brake'],'throttle':row['throttle'],'lap_distance_m':sc.get('lap_distance_m'),
                 'sector_live':sc.get('sector'),'camber_deg':avg('camber_live_deg'),
                 'suspension_mm':round(susp*1000,2) if susp is not None else None,
@@ -306,6 +419,33 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path=urlparse(self.path).path
         try:
+            if path=='/api/preferences':
+                size=int(self.headers.get('Content-Length',0))
+                if self.headers.get('X-Wolf')!='preferences' or not 0<size<=4096:
+                    return self.respond(403,'{}')
+                return self.respond(200,json.dumps(preferences.settings(self.server.db.parent,json.loads(self.rfile.read(size)))))
+            if path=='/api/coach':
+                import coach_store
+                if (self.headers.get('X-Wolf')!='coach' or
+                    self.headers.get('Host')!=f'127.0.0.1:{self.server.server_port}'):
+                    return self.respond(403,'{}')
+                try:
+                    size=int(self.headers['Content-Length'])
+                    if not 0<size<=128*1024*1024:
+                        raise ValueError('Máximo de 128 MB')
+                    body=self.rfile.read(size)
+                    if self.headers.get('X-Import'):
+                        from urllib.parse import unquote
+                        data=json.loads(unquote(self.headers['X-Import']))
+                        data['action']='import'
+                        result=coach_store.api(self.server.db,data,body)
+                    else:
+                        result=coach_store.api(self.server.db,json.loads(body))
+                    if isinstance(result,bytes):
+                        return self.respond(200,result,'application/octet-stream')
+                    return self.respond(200,json.dumps(result,allow_nan=False))
+                except Exception as exc:
+                    return self.respond(400,json.dumps(dict(error=str(exc)[:180] or 'Arquivo inválido')))
             size=int(self.headers.get('Content-Length','0'))
             if size>262144:return self.respond(413,'{"error":"Dados muito grandes"}')
             data=json.loads(self.rfile.read(size) or b'{}')
@@ -314,13 +454,21 @@ class Handler(BaseHTTPRequestHandler):
                 if type(data.get('enabled')) is not bool or self.headers.get('Content-Type')!='application/json':
                     return self.respond(400,'{}')
                 return self.respond(200,json.dumps({'enabled':dynamics.configure(self.server.db,data['enabled'])}))
-            if path=='/api/clear':
+            if path in ('/api/clear','/api/clear/preview'):
+                if self.headers.get('X-Wolf')!='history':
+                    return self.respond(403,'{}')
+                mode=data.get('mode')
+                if path.endswith('/preview'):
+                    with closing(connect(self.server.db)) as con:
+                        return self.respond(200,json.dumps(history_plan(con,mode)))
                 if data.get('confirm')!='LIMPAR':return self.respond(400,'{"error":"Confirmação necessária"}')
-                with sqlite3.connect(self.server.db,timeout=30) as con:
-                    con.execute('BEGIN IMMEDIATE')
-                    for table in ('dynamics','samples','lap_times','session_flags','setup_changes','setup_snapshots','imported_setups','sessions'):
-                        con.execute('DELETE FROM '+table)
-                return self.respond(200,'{"ok":true}')
+                busy=getattr(self.server,'recording_active',None)
+                if busy and busy():
+                    return self.respond(409,json.dumps({'error':'Pare o gravador antes de limpar o banco.'}))
+                if not isinstance(data.get('preview'),dict):
+                    raise ValueError('Revise a limpeza antes de confirmar.')
+                plan=clean_database(self.server.db,mode,data['preview'])
+                return self.respond(200,json.dumps(plan))
             sid=int(data.get('id',0))
             if sid<=0:return self.respond(400,'{"error":"ID inválido"}')
             with sqlite3.connect(self.server.db,timeout=10) as con:
@@ -352,6 +500,7 @@ class Handler(BaseHTTPRequestHandler):
                     con.execute('INSERT INTO session_flags(session_id,favorite) VALUES(?,?) ON CONFLICT(session_id) DO UPDATE SET favorite=excluded.favorite',(sid,favorite))
                 elif path=='/api/delete':
                     # Apenas sessão e amostras relacionadas, nunca apaga outros registros.
+                    con.execute('DELETE FROM overlay_samples WHERE session_id=?',(sid,))
                     con.execute('DELETE FROM dynamics WHERE session_id=?',(sid,))
                     con.execute('DELETE FROM samples WHERE session_id=?',(sid,))
                     try:con.execute('DELETE FROM lap_times WHERE session_id=?',(sid,))
@@ -360,6 +509,8 @@ class Handler(BaseHTTPRequestHandler):
                     con.execute('DELETE FROM setup_changes WHERE session_id=?',(sid,))
                     con.execute('DELETE FROM setup_snapshots WHERE session_id=?',(sid,))
                     con.execute('DELETE FROM imported_setups WHERE session_id=?',(sid,))
+                    con.execute('DELETE FROM coach_library WHERE id LIKE ?',(f'{sid}.%',))
+                    con.execute("DELETE FROM coach_pref WHERE json_extract(value,'$.id') LIKE ?",(f'{sid}.%',))
                     con.execute('DELETE FROM sessions WHERE id=?',(sid,))
                 else:return self.respond(404,'{"error":"Rota não encontrada"}')
             return self.respond(200,'{"ok":true}')
@@ -368,8 +519,24 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path=urlparse(self.path).path
         try:
+            if path=='/api/storage':
+                return self.respond(200,json.dumps(storage_usage(self.server.db)))
+            if path=='/preferences.js':
+                import overlays
+                state=dict(prefs=preferences.settings(self.server.db.parent), icons=preferences.ICONS,
+                           titles=overlays.TITLES, english=preferences.EN)
+                return self.respond(200,'window.Wolf='+json.dumps(state)+';'+(ROOT/'preferences.js').read_text(encoding='utf8'),'application/javascript; charset=utf-8')
+            if path=='/api/overlay-samples':
+                q=parse_qs(urlparse(self.path).query)
+                sid=int(q['id'][0])
+                offset=max(0,int(q.get('offset',[0])[0]))
+                with closing(connect(self.server.db)) as con:
+                    rows=con.execute('SELECT rowid,lap,elapsed,payload FROM overlay_samples WHERE session_id=? AND rowid>? ORDER BY rowid LIMIT 500',(sid,offset))
+                    return self.respond(200,json.dumps([dict(offset=i,lap=l,elapsed=t,**json.loads(p)) for i,l,t,p in rows]))
             if path in ('/','/index.html'):
                 return self.respond(200,HTML,'text/html; charset=utf-8')
+            if path=='/coach':
+                return self.respond(200,(ROOT/'coach.html').read_bytes(),'text/html; charset=utf-8')
             if path=='/dynamics':
                 return self.respond(200,(ROOT/'dynamics.html').read_bytes(),'text/html; charset=utf-8')
             if path=='/api/dynamics/mode':

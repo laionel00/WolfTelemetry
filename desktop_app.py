@@ -69,7 +69,7 @@ function initializeDesktop(){
    system.querySelector('[data-metric="lmu_ram"]').textContent=state.lmu_ram_mb===null?'—':state.lmu_ram_mb.toFixed(0)+' MB';
    system.querySelector('[data-metric="gpu_percent"]').textContent=state.gpu_percent===null?'—':state.gpu_percent.toFixed(1)+'%';
    system.querySelector('[data-metric="gpu_vram"]').textContent=state.gpu_vram_mb===null?'—':state.gpu_vram_mb.toFixed(0)+' MB';
-   system.querySelector('[data-metric="cpu_temperature"]').textContent=state.cpu_temperature_c===null?'—':state.cpu_temperature_c.toFixed(1)+' °C';
+   system.querySelector('[data-metric="cpu_temperature"]').textContent=state.cpu_temperature_c===null?'—':Wolf.temp(state.cpu_temperature_c).toFixed(1)+' °C';
    for(const key of ['wolf_cpu','wolf_ram']){
     const field=system.querySelector('[data-metric="'+key+'"]')
     field.textContent=state[key]==null?'—':state[key].toFixed(2)+'%'
@@ -78,8 +78,8 @@ function initializeDesktop(){
    const gpu=system.querySelector('[data-metric="gpu_temperature"]');
    const readings=state.gpu_temperatures;
    gpu.previousElementSibling.textContent=readings.length>1?'GPU mais quente':'Temp. GPU';
-   gpu.textContent=state.gpu_temperature_c===null?'—':state.gpu_temperature_c.toFixed(1)+' °C';
-   gpu.title=readings.length?readings.map(t=>t.toFixed(1)+' °C').join(' / '):state.gpu_temperature_c===null?'Sensor indisponível no driver ou monitor de hardware':'Temperatura da GPU';
+   gpu.textContent=state.gpu_temperature_c===null?'—':Wolf.temp(state.gpu_temperature_c).toFixed(1)+' °C';
+   gpu.title=readings.length?readings.map(t=>Wolf.temp(t).toFixed(1)+' '+(Wolf.prefs.temp||'°C')).join(' / '):state.gpu_temperature_c===null?'Sensor indisponível no driver ou monitor de hardware':'Temperatura da GPU';
   }catch(error){systemStatus.className='desktop-system-status closed';systemStatus.querySelector('span').textContent='Não foi possível consultar o sistema.'}
  }
  async function pollSystem(){await refreshSystem();setTimeout(pollSystem,3000)}
@@ -112,7 +112,9 @@ def app_root() -> Path:
         if (executable_dir / "data" / "wolf_telemetry.db").exists():
             return executable_dir
         installation_dir = executable_dir.parent
-        if (installation_dir / "data" / "wolf_telemetry.db").exists():
+        if (executable_dir.name.lower() == "dist"
+                and (installation_dir / "desktop_app.py").is_file()
+                and (installation_dir / "data" / "wolf_telemetry.db").exists()):
             return installation_dir
         return executable_dir
     return Path(__file__).resolve().parent
@@ -424,7 +426,7 @@ class DesktopController:
         else:
             message = "LMU não está aberto"
 
-        return {
+        status = {
             "connected": connected,
             "game_running": game_running,
             "message": message,
@@ -439,6 +441,8 @@ class DesktopController:
             "gpu_temperature_c": gpu_temperature,
             "gpu_temperatures": temperatures,
         }
+        self._hud.publish_metrics(status)
+        return status
 
     def set_start_on_open(self, enabled: bool) -> dict:
         self.start_on_open = bool(enabled)
@@ -448,6 +452,8 @@ class DesktopController:
 
     def start_recording(self) -> dict:
         with self.lock:
+            if getattr(self,"_closing",False):
+                return {"ok":False,"message":"Encerrando"}
             if background_supervisor_running():
                 return {"ok": False, "message": "O gravador já é controlado pela inicialização automática do Windows."}
             if self.process is not None and self.process.poll() is None:
@@ -480,9 +486,17 @@ class DesktopController:
                 return {"ok": False, "message": f"Não foi possível iniciar o gravador: {error}"}
         return {"ok": True, "message": "Gravador ativo; aguardando o LMU ou telemetria disponível."}
 
+    def _request_shutdown(self, *args):
+        self._closing = True
+        try:
+            if self.process and self.process.poll() is None:
+                self.stop_file.write_text("stop", encoding="utf-8")
+        except OSError:
+            pass
+
     def stop_recording(self) -> dict:
         with self.lock:
-            if background_supervisor_running():
+            if not getattr(self,"_closing",False) and background_supervisor_running():
                 return {"ok": False, "message": "Pare o supervisor do Windows pelo comando PARAR_WOLF.bat."}
             process = self.process
             if process is None or process.poll() is not None:
@@ -490,7 +504,7 @@ class DesktopController:
                 return {"ok": True, "message": "O gravador já está parado."}
             self.stop_file.write_text("stop", encoding="utf-8")
         try:
-            process.wait(timeout=15)
+            process.wait(timeout=3 if getattr(self,"_closing",False) else 15)
         except subprocess.TimeoutExpired:
             process.terminate()
             try:
@@ -536,12 +550,30 @@ def main() -> None:
     dashboard.HTML = dashboard.HTML.replace("</body>", DESKTOP_UI + "</body>")
     server = ThreadingHTTPServer(("127.0.0.1", 0), dashboard.Handler)
     server.db = db_path.resolve()
+    def recording_active():
+        if controller.recording_status()["running"]:
+            return True
+        # Another Wolf version may be recording into the same database.
+        if psutil:
+            for proc in psutil.process_iter(["name"]):
+                if not (proc.info["name"] or "").lower().startswith(("wolftelemetry","python")):
+                    continue
+                try:
+                    args=proc.cmdline()
+                    if "--db" in args and ("--record" in args or any(Path(a).name=="wolf.py" for a in args)):
+                        if Path(args[args.index("--db")+1]).resolve()==server.db:
+                            return True
+                except (psutil.Error,OSError,IndexError):
+                    continue
+        return False
+    server.recording_active = recording_active
     server_thread = threading.Thread(target=server.serve_forever, daemon=True)
     server_thread.start()
 
     controller._url = f"http://127.0.0.1:{server.server_port}"
+    webview.settings['ALLOW_DOWNLOADS'] = True
     window = webview.create_window(
-        "Wolf Telemetry v2.22",
+        "Wolf Telemetry v3.0 · Racing Coach",
         f"http://127.0.0.1:{server.server_port}",
         width=1440,
         height=920,
@@ -550,14 +582,30 @@ def main() -> None:
         js_api=controller,
     )
     try:
+        def session_hook():
+            if os.name=="nt" and not getattr(controller,"_hooked",False):
+                from Microsoft.Win32 import SystemEvents
+                SystemEvents.SessionEnding += controller._request_shutdown
+                controller._hooked=True
+        window.events.loaded += session_hook
+
         def close_overlay():
             if getattr(controller,'_overlay',None):
-                controller._overlay.destroy()
+                try:
+                    controller._overlay.destroy()
+                except (RuntimeError, OSError, AttributeError):
+                    pass
+        window.events.closing += controller._request_shutdown
         window.events.closed += close_overlay
         webview.start()
     finally:
-        controller._hud.close()
-        controller.stop_recording()
+        controller._request_shutdown()
+        for cleanup in (controller._hud.close, controller.stop_recording):
+            try:
+                cleanup()
+            except (OSError, ValueError, subprocess.SubprocessError):
+                import logging
+                logging.exception("Wolf shutdown")
         server.shutdown()
         server.server_close()
         server_thread.join(timeout=3)

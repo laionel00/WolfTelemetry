@@ -26,7 +26,7 @@ button,summary{cursor:pointer}button:hover{border-color:#36dcb6}canvas{width:100
 <small>Arraste para mover • Alt+F4 fecha • Sem sinal em cinza. Índice de treino, não autoriza frear.</small></details>
 <section><div id=pick></div><button id=refresh>Atualizar</button><button id=reset>Volta inteira</button>
 <select id=turn></select> <span id=info></span><div id=notice></div>
-<canvas id=map width=960 height=174></canvas><small>Clique no traçado ou arraste nos gráficos para ampliar. Linha tracejada indica referência. Fases estimadas pela posição dos pedais e do volante.</small></section>
+<canvas id=map width=960 height=174></canvas><small>Clique no traçado ou arraste nos gráficos para ampliar. Laranja indica referência no mapa. Linha tracejada indica referência nos gráficos. Fases estimadas pela posição dos pedais e do volante.</small></section>
 <section><h3>Lift-to-Brake</h3><div id=report></div></section>
 <details><summary>Laboratório de setup</summary>
 <p>Registre ajustes ou importe o SVM no Histórico. Compare o mesmo trecho com combustível, pneus, velocidade de entrada e pista semelhantes. Uma associação entre ajuste e resultado não comprova causa.</p><div id=lab></div></details>
@@ -38,6 +38,7 @@ button,summary{cursor:pointer}button:hover{border-color:#36dcb6}canvas{width:100
 <label>Rampa de freio <input type=range id=ramp min=50 max=500 value=200></label>
 <canvas id=lesson width=900 height=130></canvas>Verde • acelerador　Rosa • freio　Azul • movimento ilustrativo do nariz</details>
 <div id=plots></div></main>
+<script src="/preferences.js"></script>
 <script>
 const $=id=>document.getElementById(id), num=Number.isFinite, abs=Math.abs,
  fmt=(x,n=1)=>num(x)?x.toFixed(n):'—', diff=(a,b)=>num(a)&&num(b)?a-b:null,
@@ -152,7 +153,7 @@ const read=()=>JSON.parse(localStorage.wolfDynamics||'{}')
 let opt={...Object.fromEntries(Object.entries(settings).map(([k,v])=>[k,v[1]])),...read()}
 const colors=()=>[opt.color,opt.accent,'#71afff','#fbc764']
 function line(c,points,color,dash=false){
- c.strokeStyle=color;c.lineWidth=2;c.setLineDash(dash?[6,5]:[]);c.beginPath()
+ c.strokeStyle=color;c.lineWidth=1.5;c.lineJoin="round";c.lineCap="round";c.setLineDash(dash?[6,5]:[]);c.beginPath()
  let move=true
  for(let [x,y] of points){
   if(!num(x)||!num(y)){move=true;continue}
@@ -211,7 +212,7 @@ let A,B,sessions,lo,hi,token=0
 function table(fields,a={},b={}){
  return '<table><tr><th>Medida</th><th>Atual</th><th>Ref.</th><th>Δ</th></tr>'+Object.entries(fields).map(([k,l])=>{
  let n=['t','zero','lift','segment'].includes(k)?3:2
- return '<tr><td>'+l+'</td><td>'+fmt(a[k],n)+'</td><td>'+fmt(b[k],n)+'</td><td>'+fmt(diff(a[k],b[k]),n)+'</td></tr>'
+ return '<tr><td>'+l+'</td><td>'+fmt(Wolf.display(k,a[k]),n)+'</td><td>'+fmt(Wolf.display(k,b[k]),n)+'</td><td>'+fmt(diff(Wolf.display(k,a[k]),Wolf.display(k,b[k])),n)+'</td></tr>'
  }).join('')+'</table>'
 }
 function duration(a){
@@ -264,12 +265,12 @@ function draw(e){
   readers.push((p,q)=>{
    position.textContent=fmt(p?.d)+' m • '+(p?.phase||'—')+(b.length?' • Atual / Ref.':'')
    keys.forEach((k,i)=>{
-    let value=x=>k==='abs'?(x?.abs===1?'Ativo':x?.abs===0?'Inativo':'—'):fmt(x?.[k],2)
+    let value=x=>k==='abs'?(x?.abs===1?'Ativo':x?.abs===0?'Inativo':'—'):fmt(Wolf.display(k,x?.[k]),2)
     fields[i].textContent=channels[k]+' '+value(p)+(b.length?' / '+value(q):'')
    })
   })
   let X=d=>65+885*(d-lo)/(hi-lo||1)
-  for(let i=0;i<=2;i++){c.fillText(fmt(max-(max-min)*i/2),0,14+i*36);line(c,[[65,10+i*36],[950,10+i*36]],'#20354a')}
+  for(let i=0;i<=2;i++){c.fillText(fmt(Wolf.display(keys[0],max-(max-min)*i/2)),0,14+i*36);line(c,[[65,10+i*36],[950,10+i*36]],'#20354a')}
   for(let i=0;i<5;i++)c.fillText(fmt(lo+i*(hi-lo)/4,0)+' m',X(lo+i*(hi-lo)/4)-18,102)
   keys.forEach((k,i)=>[b,a].forEach(set=>line(c,set.map(p=>[X(p.d),num(p[k])?82-72*(p[k]-min)/(max-min||1):null]),colors()[i],set===b)))
   let dist=ev=>lo+Math.max(0,Math.min(1,(ev.offsetX/el.clientWidth*960-65)/885))*(hi-lo)
@@ -300,7 +301,9 @@ function mapTrack(){
  let x=Infinity,z=Infinity,X=-Infinity,Z=-Infinity
  for(let p of a){x=Math.min(x,p.x);X=Math.max(X,p.x);z=Math.min(z,p.z);Z=Math.max(Z,p.z)}
  let s=Math.min(920/(X-x||1),150/(Z-z||1)),xy=p=>[480+(p.x-(X+x)/2)*s,87+(p.z-(Z+z)/2)*s]
- line(c,a.map(xy),opt.color)
+ const path=rows=>rows.flatMap((p,i)=>i&&Math.hypot(p.x-rows[i-1].x,p.z-rows[i-1].z)>60?[[null,null],xy(p)]:[xy(p)])
+ line(c,path(a),'#27c4ff')
+ if(B?.a)line(c,path(B.a.filter(p=>num(p.x)&&num(p.z))),'#ff903b')
  c.fillStyle=opt.accent;c.font='bold 14px Segoe UI'
  A.events.forEach((e,i)=>{let p=nearest(a,e.d);if(p)c.fillText(i+1,...xy(p))})
  el.onclick=ev=>{
@@ -371,7 +374,7 @@ async function laps(current){
  let {best,current:primary}=defaultLaps(list)
  let el=$(current?'lap':'ref')
  el.replaceChildren(...list.map(p=>{
-  let label=p.samples<2?'dados insuficientes':!(p.vmax>5)?'carro parado':p.seconds>0?fmt(p.seconds,3)+' s':'sem tempo válido'
+  let label=p.samples<2?'dados insuficientes':!(p.vmax>5)?'carro parado':p.seconds>0?(x=>{if(!Number.isFinite(x))return '—';const t=Math.round(x*100+1e-9);return Math.floor(t/6000)+':'+String(Math.floor(t/100)%60).padStart(2,'0')+'.'+String(t%100).padStart(2,'0')})(p.seconds):'sem tempo válido'
   return new Option('V'+p.lap+' • '+label+(p===best?' ★ melhor':''),p.lap)
  }))
  if(current&&primary)el.value=primary.lap

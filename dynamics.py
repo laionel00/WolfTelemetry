@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS dynamics(
 CREATE INDEX IF NOT EXISTS dynamics_lap ON dynamics(session_id,lap,id);
 """
 KEYS = """t d v gas brake abs steer pitch yaw roll angle front rear gx gy gz
-df dr x z fl fr rl rr sfl sfr srl srr pfl pfr prl prr fuel temp wet wear dt gear pit gap hfl hfr hrl hrr""".split()
+df dr x z fl fr rl rr sfl sfr srl srr pfl pfr prl prr fuel temp wet wear dt gear pit gap hfl hfr hrl hrr tc abs_map lock""".split()
 
 
 def enabled(db):
@@ -59,7 +59,7 @@ def frame(car, score, scoring, speed, setup_span=None):
         car.mFuel, scoring.mTrackTemp, scoring.mAvgPathWetness,
         sum(w.mWear for w in wheels)/4, car.mDeltaTime, car.mGear, int(score.mInPits),
         score.mTimeBehindNext if score.mPlace>1 and score.mLapsBehindNext==0 and score.mTimeBehindNext>0 else None,
-        *(w.mRideHeight*1000 for w in wheels)
+        *(w.mRideHeight*1000 for w in wheels), int(car.mTCActive), int(car.mABS), None
     ]
     return [car.mElapsedTime, score.mLapDist if math.isfinite(score.mLapDist) else None,
             *(round(x, 5) if x is not None and math.isfinite(x) else None for x in values)]

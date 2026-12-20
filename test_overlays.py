@@ -106,6 +106,20 @@ class Tests(unittest.TestCase):
         for key in ('CARC.','INT.','kPa'):
             self.assertEqual(labels.count(key),4)
 
+    def test_racing_shift(self):
+        opt=overlays.normalize({'gear':dict(style='racing',flash_seconds=1,flash_ms=250)})['gear']
+        c=MagicMock()
+        c.__getitem__.return_value='272'
+        s=wolf.mock(1)
+        s['game']['scoring'].update(rpm=7100,limit=7200)
+        overlays.draw(c,'gear',s,[],None,{},True,opt)
+        self.assertEqual(overlays.panel_size('gear',opt),(272,136))
+        self.assertEqual(c.create_line.call_count,50)
+        self.assertIn('7100 RPM',[x.kwargs['text'] for x in c.create_text.call_args_list])
+        self.assertEqual([overlays.shift_flash(c,3,'change',opt,t) for t in (0,.25,.5,1)],
+                         [True,False,True,False])
+        self.assertTrue(overlays.shift_flash(c,4,'change',opt,1.1))
+
     def test_shift_light(self):
         opt = overlays.normalize({'gear':{'shift':0}})['gear']
         sc = dict(limit=7200,max_gears=6)
@@ -149,6 +163,24 @@ class Tests(unittest.TestCase):
         overlays.draw(canvas,'gear',sample,[],None,{},True)
         labels = [call.kwargs['text'] for call in canvas.create_text.call_args_list]
         self.assertIn('LIMITADOR',labels)
+
+    def test_speed_only(self):
+        s=wolf.mock(1)
+        s['speed_kmh']=294
+        s['game']['scoring'].update(rpm=6200,limit=7200,speed_limiter=True)
+        for style in ('classic','racing'):
+            fields=dict.fromkeys(overlays.GEAR_FIELDS,False)
+            fields.update(style=style,show_speed=True)
+            opt=overlays.normalize({'gear':fields})['gear']
+            c=MagicMock()
+            c.__getitem__.return_value=str(overlays.panel_size('gear',opt)[0])
+            overlays.draw(c,'gear',s,[],None,{},True,opt)
+            c.create_text.assert_called_once()
+            call=c.create_text.call_args
+            self.assertEqual(call.kwargs['text'],294)
+            self.assertEqual(-call.kwargs['font'][1],40 if style=='racing' else 32)
+            c.create_oval.assert_not_called()
+            c.create_line.assert_not_called()
 
     def test_gear_fields(self):
         from itertools import product
@@ -194,6 +226,22 @@ class Tests(unittest.TestCase):
         self.assertFalse(filt.update(sample,2.1,cfg['trace']))
         sample['game']['game_phase']=9
         self.assertTrue(filt.update(sample,2.2,cfg['trace']))
+
+    def test_pause_with_running_clock(self):
+        sample=wolf.mock(1)
+        sample['game']['game_phase']=5
+        filt=overlays.SignalFilter()
+        for i,state in enumerate(('DRIVING','PAUSED','PAUSED','DRIVING')):
+            sample['elapsed']+=.2
+            self.assertEqual(filt.update(sample,i*.2,overlays.normalize({})['trace'],
+                             {'MultiStintState':state}),state=='PAUSED')
+
+    def test_single_brake_icon(self):
+        for locked in (True,False):
+            canvas=overlays.PanelReadout(206)
+            canvas.display={'icons':'only'}
+            overlays.draw(canvas,'brakes',wolf.mock(1),[],None,{},locked)
+            self.assertEqual(canvas.labels.count(overlays.preferences.ICONS['brakes']),1)
 
     def test_shared_plot_and_angle(self):
         cfg=overlays.normalize({})
@@ -442,7 +490,7 @@ class Tests(unittest.TestCase):
             path = Path(folder)
             hud = overlays.Manager(path)
             hud.configure({'gear':{'size':250,'alpha':60,'percent':97.5,'near':'#123456'}})
-            self.assertEqual(overlays.Manager(path).configure()['gear'],dict(overlays.COLORS,**dict.fromkeys(overlays.GEAR_FIELDS,True),profiles={},on=False,size=180,alpha=60,percent=97.5,lead=5,near='#123456'))
+            self.assertEqual(overlays.Manager(path).configure()['gear'],dict(overlays.COLORS,**dict.fromkeys(overlays.GEAR_FIELDS,True),profiles={},on=False,background=True,size=180,alpha=60,percent=97.5,lead=5,style='classic',full_flash=False,flash_seconds=0,flash_ms=250,near='#123456'))
 
 
 if __name__ == '__main__':

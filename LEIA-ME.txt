@@ -1,1 +1,0 @@
-Atualização cumulativa do painel. Feche o dashboard, faça backup do dashboard.html, substitua pelo arquivo deste ZIP, abra novamente e pressione Ctrl+F5. Banco e gravador não alterados.

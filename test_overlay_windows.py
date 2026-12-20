@@ -11,6 +11,7 @@ import wolf
 def check(folder, dragging):
     settings = overlays.normalize({'locked':not dragging,'gear':{'on':True,'alpha':25,
                                   **dict.fromkeys(overlays.GEAR_FIELDS,dragging)}})
+    settings['gear']['background'] = dragging
     settings['hide_paused'] = True
     pipe = Mock()
     pipe.poll.side_effect = iter([True]+[False]*200)
@@ -21,6 +22,8 @@ def check(folder, dragging):
         try:
             window = root.winfo_children()[0]
             canvas = window.winfo_children()[0]
+            if not dragging:
+                assert str(window.attributes('-transparentcolor')) == '#010203'
             assert (window.winfo_width(),window.winfo_height()) == ((206,100) if dragging else (76,89))
             user = ctypes.windll.user32
             hwnd = user.GetParent(window.winfo_id())
@@ -44,12 +47,14 @@ def check(folder, dragging):
             for timer in root.tk.call('after','info'):
                 root.after_cancel(timer)
             root.destroy()
+    monitor={'MultiStintState':'DRIVING'}
     def paused():
         passed.append(root.winfo_children()[0].state()=='withdrawn')
-        sample['game']['game_phase']=5
+        monitor['MultiStintState']='DRIVING'
         sample['elapsed']+=1
     def freeze():
-        sample['game']['game_phase']=9
+        sample['elapsed']+=.1
+        monitor['MultiStintState']='PAUSED'
     root.after(160,freeze)
     root.after(340,paused)
     def enter_garage():
@@ -64,7 +69,7 @@ def check(folder, dragging):
     root.after(950,verify)
     sample = wolf.mock(1)
     sample['game']['scoring'].update(rpm=6700,limit=7000,in_pits=False)
-    with patch.object(overlays,'Rest',return_value=Mock(values={})), patch.object(tk,'Tk',return_value=root), patch('psutil.process_iter',return_value=[Mock(info={'name':'Le Mans Ultimate'})]), patch.object(wolf,'LiveReader') as reader:
+    with patch.object(overlays,'Rest',return_value=Mock(values={'monitor':monitor})), patch.object(tk,'Tk',return_value=root), patch('psutil.process_iter',return_value=[Mock(info={'name':'Le Mans Ultimate'})]), patch.object(wolf,'LiveReader') as reader:
         reader.return_value.read.return_value = sample
         overlays.run(pipe,folder)
     assert passed == [True, True, True], passed
@@ -100,8 +105,64 @@ def check_fuel(folder, locked):
     assert states==['withdrawn','normal','normal','withdrawn'],states
 
 
+def check_radar_visibility(folder,locked):
+    settings=overlays.normalize({"locked":locked,"radar":{"on":True,"nearby_only":True}})
+    pipe=Mock()
+    pipe.poll.side_effect=iter([True]+[False]*300)
+    pipe.recv.return_value=settings,False
+    sample=wolf.mock(1)
+    sample["nearby"]=[]
+    root=tk.Tk()
+    states=[]
+    def observe(cars):
+        states.append(root.winfo_children()[0].state())
+        sample["nearby"]=cars
+        sample["elapsed"]+=.1
+    root.after(180,observe,[dict(id=3,x=2,ahead=1,angle=0,vehicle_class="GT3")])
+    root.after(370,observe,[])
+    root.after(550,observe,[])
+    def finish():
+        for timer in root.tk.call('after','info'):
+            root.after_cancel(timer)
+        root.destroy()
+    root.after(640,finish)
+    with patch.object(overlays,'Rest',return_value=Mock(values={})), patch.object(tk,'Tk',return_value=root), patch('psutil.process_iter',return_value=[Mock(info={'name':'Le Mans Ultimate'})]), patch.object(wolf,'LiveReader') as reader:
+        reader.return_value.read.return_value=sample
+        overlays.run(pipe,folder)
+    assert states==["withdrawn","normal","withdrawn"],states
+    print("radar",states)
+
+
+def check_radar():
+    import time
+    import radar
+    from test_radar import car
+    player=car(0)
+    cars=[car(i+1,3*(i%5)-6,-5*(i//5)-2) for i in range(60)]
+    opt=overlays.normalize({})['radar']
+    sample=wolf.mock(1)
+    root=tk.Tk()
+    root.withdraw()
+    try:
+        canvas=tk.Canvas(root,width=236,height=240)
+        for count in (6,60):
+            grid=cars[:count]
+            start=time.perf_counter()
+            for i in range(150):
+                sample['nearby']=radar.contacts(player,grid,20)
+                overlays.draw(canvas,'radar',sample,[],None,{},True,opt)
+            elapsed=(time.perf_counter()-start)*1000/150
+            print(count,'cars,',len(sample['nearby']),'nearby,',round(elapsed,3),'ms per Tk update')
+            assert len(canvas.find_all())>2*len(sample['nearby'])
+    finally:
+        root.destroy()
+
+
 if __name__ == '__main__':
+    check_radar()
     with tempfile.TemporaryDirectory() as tmp:
+        check_radar_visibility(Path(tmp),True)
+        check_radar_visibility(Path(tmp),False)
         check(Path(tmp),True)
         check(Path(tmp),False)
 

@@ -1,8 +1,0 @@
-Wolf Telemetry — Academia Wolf atualizada
-
-Instalação rápida: substitua SOMENTE dashboard.html em sua instalação atual, após fechar o dashboard.
-O ZIP também inclui os demais arquivos do aplicativo para referência. NÃO substitua a pasta data ou o banco.
-
-Adicionados quatro laboratórios interativos: suspensão/molas, chassi/barras, rodas/pneus e freios. Cada laboratório mostra quatro exemplos; barra de tendência ilustrativa. Não altera setup do LMU.
-
-Reabra o dashboard e use Ctrl+F5 para atualizar.

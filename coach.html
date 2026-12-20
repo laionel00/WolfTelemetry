@@ -1,0 +1,236 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wolf Racing Coach</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#ebf6ff;font:14px/1.5 "Segoe UI",sans-serif;background:#09131f;color-scheme:dark}
+header,nav,.line{display:flex;align-items:center;flex-wrap:wrap;gap:9px}header{justify-content:space-between}
+h1,h2,h3,p{margin:4px 0 10px}h1{font-size:27px}h2{font-size:18px}h3{font-size:15px}
+small,p,summary,label{color:#aac4da}small{font-size:12px}strong,.good{color:#48e6bf}.bad{color:#ff828c}
+.eyebrow{font-size:11px;letter-spacing:2.5px;color:#4ce2bf;font-weight:700}
+section,article,details{border:1px solid #29435b;border-radius:14px;padding:16px;background:#0e2031;margin:12px 0}
+article{background:#11283c;margin:0;min-width:0}summary{cursor:pointer;font-weight:600}
+button,select,input{font:inherit;color:inherit;background:#152c41;padding:8px 11px;border-radius:8px;border:1px solid #395a74;max-width:100%}
+button{cursor:pointer;font-weight:600}button:hover,button.active{border-color:#32dcb9;color:#48e6bf;background:#123c40}
+.primary{background:#39dab7;color:#072220;border-color:#39dab7}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px}
+.grid label{display:flex;flex-direction:column;gap:4px}input[type=checkbox]{accent-color:#3de1bf;width:17px;height:17px;vertical-align:middle}
+#items{max-height:370px;overflow:auto;margin-top:10px}#items button{width:100%;text-align:left;display:grid;grid-template-columns:1fr auto;margin-top:5px}
+small{display:block;font-weight:400;overflow-wrap:anywhere}#status{min-height:25px;margin-top:10px;color:#ffcd78}
+#stats{margin:12px 0;word-break:break-word}.metric{font-size:24px;font-weight:bold;font-variant-numeric:tabular-nums}
+.scroll{overflow:auto}table{border-collapse:collapse;font-variant-numeric:tabular-nums;white-space:nowrap}td,th{padding:7px 10px;border-bottom:1px solid #29445d;text-align:right}th{color:#9fbed7}
+canvas{width:100%;background:#081622;border-radius:10px}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+#cards article{border-left:3px solid #48e6bf}#cards article.loss{border-left-color:#ff7887}
+#actions{margin:12px 0}#search{flex:1;min-width:125px}#alertList label{padding:6px}
+</style>
+<header><div><div class="eyebrow">WOLF / RACING COACH</div><h1>Voltas de Referência</h1></div><button id="refresh">Atualizar</button></header>
+<nav><button data-page="library" class="active">Biblioteca</button><button data-page="analysis">Análise por curva</button><button data-page="settings">Treinador e áudio</button></nav>
+<div id="status" role="status"></div>
+<div id="library">
+<div class="cols">
+<article><h2>Voltas com tempo válido</h2>
+<select id="trackFilter" aria-label="Pista" style="width:100%;margin-bottom:10px"></select>
+<div class="line"><input id="search" placeholder="Carro, nome ou tempo"><label><input id="stars" type="checkbox"> Favoritas</label></div>
+<div id="items"></div><small>O Wolf ainda verifica boxes, continuidade e cobertura antes de usar uma volta.</small></article>
+<article><h2 id="title">Selecione uma volta</h2><div id="stats"></div>
+<div id="actions" hidden><div class="grid"><label>Nome<input id="name" maxlength="80"></label><label>Max Brake Pressure · manual<input id="pressure" placeholder="Valor e unidade do setup" maxlength="40"></label></div>
+<p><label><input id="fav" type="checkbox"> Favorita</label> <small>Depois de salvar, esta volta será mantida ao limpar o banco.</small></p>
+<div class="line"><button id="edit">Salvar dados</button><button id="pick">Usar esta volta</button><button id="pickIdeal" class="primary">Usar volta ideal da sessão</button><button id="remove" class="bad">Excluir da biblioteca</button></div>
+<details><summary>Exportar volta com metadados</summary><p>Confira os dados de piloto e setup antes de compartilhar.</p><div class="line"><button data-fmt="json">JSON</button><button data-fmt="csv">CSV</button><button data-fmt="duckdb">DuckDB</button></div></details></div></article>
+</div>
+<section><h2>Referência ativa</h2><div class="line"><select id="mode"><option value="personal">Melhor pessoal</option><option value="ideal">Volta ideal da sessão selecionada</option><option value="session">Melhor da sessão atual</option><option value="last">Última válida</option><option value="history">Melhor histórica</option><option value="manual">Selecionada manualmente</option><option value="import">De outro piloto</option></select><button id="save" class="primary">Aplicar referência</button></div>
+<p id="active"></p><label><input id="cross" type="checkbox"> Permitir outro carro da mesma classe na seleção manual. Os veículos podem ter características diferentes.</label>
+<small>Para a volta ideal, selecione uma volta local acima. O Wolf combina os três melhores setores com telemetria utilizável daquela sessão. A volta é teórica. Modos automáticos usam gravações locais do mesmo carro e traçado. Sem piloto identificado, a melhor pessoal usa o histórico local.</small></section>
+<details><summary>Importar de outro piloto · CSV, JSON ou DuckDB</summary>
+<p>Use arquivos confiáveis. CSV e JSON seguem o formato exportado pelo Wolf. Para DuckDB nativo, confirme a pista com layout, o comprimento e o modelo exatos mostrados no Wolf. Selecione uma volta completa, válida e sem boxes.</p>
+<div class="grid" id="importFields"></div><br><div class="line"><input type="file" id="file" accept=".csv,.json,.duckdb"><button id="upload">Importar</button></div></details>
+</div>
+<div id="analysis" hidden>
+<section><h2>Comparar com a referência ativa</h2><div class="line"><select id="target"></select><button id="run" class="primary">Comparar</button><label><input id="auto" checked type="checkbox"> Seguir última volta</label></div>
+<p>Para medir progresso em relação a uma volta fixa, selecione-a na biblioteca. Se a volta analisada for a melhor, o relatório automático usa a próxima referência compatível, quando disponível.</p></section>
+<div id="results" hidden>
+<div id="summary" class="cols"></div><section><h2>Distância na pista · m</h2>
+<p><span style="color:#64b3ff">━ Velocidade</span>　<span class="bad">━ Freio</span>　<span style="color:#ffc35a">━ ABS</span>　┄ Referência</p>
+<canvas id="chart" width="1200" height="310"></canvas><small id="readout">Mova o cursor sobre o gráfico para ler os canais.</small></section>
+<h2>Maiores perdas por trecho</h2><p>Δ positivo indica tempo perdido. Curvas numeradas por detecção. Os trechos analisados podem deixar retas de fora.</p><div class="cols" id="cards"></div>
+<section><h2>Frenagens · atual e referência</h2><p>Tempos em s, velocidades em km/h, ângulos em °. Trail a partir do início estimado do esterço. Trava estimada por slip. O traço indica sinal ausente.</p><div class="scroll"><table id="events"></table></div></section>
+</div></div>
+<div id="settings" hidden>
+<section><h2>Detecção e janela de comparação</h2><div class="grid" id="limits"></div><p>O limiar de liberação deve ficar abaixo do início. A precisão depende das amostras. Curvas sem freio usam a aceleração lateral.</p></section>
+<section><h2>Avisos do Corner Coach</h2><p>Com uma referência compatível, os pontos aparecem assim que você sai dos boxes, mesmo sem tempo válido, se a opção abaixo estiver ligada. O som exige painéis fixos e o Corner Coach ativo. A referência não garante que o carro consiga frear ou contornar a curva nas condições atuais.</p><div id="alertList" class="line"></div><div id="audio" class="grid"></div><p>Ative antecipação por tempo para usar décimos de segundo em vez de metros. 10 décimos equivalem a 1 segundo.</p></section>
+<button id="saveSettings" class="primary">Salvar configurações</button></div>
+<script src="/preferences.js"></script>
+<script>
+const $=id=>document.getElementById(id),msg=t=>$('status').textContent=t
+const node=(tag,txt,cls='')=>{const n=document.createElement(tag);n.textContent=txt;n.className=cls;return n}
+const num=(v,n=1)=>Number.isFinite(v)?v.toFixed(n):'—'
+let rows=[],pref,chosen='',page='library',version=0
+async function api(action,params={},file=null){
+ const data={action,...params},headers={'X-Wolf':'coach'}
+ if(file)headers['X-Import']=encodeURIComponent(JSON.stringify(data))
+ const r=await fetch('/api/coach',{method:'POST',headers,body:file||JSON.stringify(data)})
+ if(!r.ok)throw Error((await r.json()).error||'Falha na operação')
+ return action==='export'?r.blob():r.json()
+}
+window.onunhandledrejection=e=>msg(e.reason.message)
+const limits={on:'Início do freio %',off:'Liberação %',ms:'Duração mínima · ms',lat:'Curva · centésimos de g',tol:'Tolerância · m',ahead:'À frente · m',behind:'Atrás · m'}
+const audio={meters:'Avisar antes · m',tenths:'Avisar antes · 0,1 s',volume:'Volume %',hz:'Tom base · Hz',gap:'Intervalo mínimo · ms',excess:'Excesso de entrada · km/h'}
+const flags={untimed:'Pontos de frenagem desde a saída dos boxes e em voltas inválidas',approach:'Aproximação',mark:'Ponto de freio',fast:'Entrada rápida',early:'Freio antecipado',late:'Freio atrasado',slowgas:'Aceleração atrasada',bytime:'Antecipar por tempo'}
+const fields={track:'Circuito e layout',car:'Modelo',class:'Classe',driver:'Piloto',length:'Comprimento · m',index:'Nº entre voltas completas'}
+for(const [group,map] of Object.entries({limits,audio,alertList:flags,importFields:fields})){
+ for(const [k,v] of Object.entries(map)){
+  const l=node('label',v),input=node('input','');input.id='f_'+k
+  input.type=map===flags?'checkbox':map===fields&&!['length','index'].includes(k)?'text':'number'
+  if(k==='index')input.value=1
+  l.append(input);$(group).append(l)
+ }
+}
+const lapTime=x=>{if(!Number.isFinite(x))return '—';const t=Math.round(x*1000+1e-9);return Math.floor(t/60000)+':'+String(Math.floor(t/1000)%60).padStart(2,'0')+'.'+String(t%1000).padStart(3,'0')}
+function display(r){return r.title+' · '+r.track+' · '+r.car+' · '+lapTime(r.duration)}
+const trackName=r=>r.track||'Pista desconhecida'
+function list(){
+ const q=$('search').value.toLowerCase()
+ $('items').replaceChildren()
+ for(const r of rows.filter(r=>trackName(r)===$('trackFilter').value&&(!$('stars').checked||r.favorite)&&display(r).toLowerCase().includes(q)).sort((a,b)=>b.favorite-a.favorite)){
+  const b=node('button',(r.favorite?'★ ':'')+r.title,r.id===chosen?'active':'')
+  b.append(node('strong',lapTime(r.duration)),node('small',r.track+' · '+r.car),node('small',String(r.date||'').slice(0,10)))
+  b.onclick=()=>choose(r.id);$('items').append(b)
+ }
+ if(!$('trackFilter').value&&rows.length)return $('items').append(node('p','Escolha uma pista para ver as voltas.'))
+ if(!$('items').children.length)$('items').append(node('p','Nenhuma volta encontrada.'))
+}
+async function choose(id){
+ chosen=id;list();$('stats').replaceChildren();const r=rows.find(r=>r.id===id);$('actions').hidden=!r
+ $('title').textContent=r?r.title:'Selecione uma volta'
+ if(!r)return
+ $('pickIdeal').hidden=id.startsWith('I')
+ $('name').value=r.title;$('pressure').value=r.pressure||'';$('fav').checked=!!r.favorite
+ try{
+ const {meta:m,missing,step}=await api('detail',{id})
+ if(chosen!==id)return
+ if(m.telemetry_gap)$('stats').append(node('p','Volta válida. Sem amostras por '+m.telemetry_gap+'. Frenagens que cruzam esse trecho foram ignoradas.','muted'))
+ $('stats').append(node('strong',m.track+' · '+num(m.length,2)+' m'),node('p',m.car+' · '+(m.class||'—')+' · '+(m.driver||'—')),
+ node('small','Pista '+num(Wolf.temp(m.track_temp))+' °C · Combustível '+num(m.fuel)+' L · ABS '+(m.abs??'—')+' · TC '+(m.tc??'—')),
+ node('small','Espaçamento mediano '+num(step)+' m · Ausentes '+(missing.join(', ')||'nenhum')))
+ const details=node('details','');details.append(node('summary','Metadados e setup'),node('pre',JSON.stringify(m,null,2)));$('stats').append(details)
+ }catch(e){if(chosen===id)$('stats').append(node('p',e.message,'bad'))}
+}
+async function refresh(id=chosen){
+ const data=await api('list');rows=data.rows;pref=data.pref
+ $('mode').value=pref.mode;$('cross').checked=pref.cross
+ $('active').textContent=pref.mode==='ideal'?'Ideal teórica · sessão '+pref.id.split('.')[0]:['manual','import'].includes(pref.mode)?'Ativa · '+(rows.find(r=>r.id===pref.id)?.title||'Indisponível'):'Automática · '+$('mode').selectedOptions[0].text
+ for(const [k,v] of Object.entries(pref.opt))$('f_'+k)[k in flags?'checked':'value']=k==='excess'?Number(Wolf.speed(v).toFixed(3)):v
+ const old=$('target').value
+ $('target').replaceChildren(...rows.map(r=>new Option(display(r),r.id)))
+ if(!$('auto').checked&&rows.some(r=>r.id===old))$('target').value=old
+ const selected=rows.find(r=>r.id===id)
+ const filter=$('trackFilter'),oldTrack=filter.value
+ const tracks=[...new Set(rows.map(trackName))].sort((a,b)=>a.localeCompare(b,'pt-BR'))
+ filter.replaceChildren(new Option('Selecione a pista',''),...tracks.map(t=>new Option(t,t)))
+ filter.value=selected?trackName(selected):tracks.includes(oldTrack)?oldTrack:''
+ await choose(selected?.id||'')
+}
+$('trackFilter').onchange=()=>{$('search').value='';choose('')}
+$('search').oninput=$('stars').onchange=list
+$('refresh').onclick=async()=>{await refresh();if(page==='analysis')await run()}
+async function save(settings){
+ const opt={...pref.opt}
+ if(settings)for(const k in opt)opt[k]=k in flags?$('f_'+k).checked:Number($('f_'+k).value)
+ if(opt.on<=opt.off)throw Error('Reduza o limiar de liberação.')
+ if(settings&&Wolf.prefs.speed==='mph')opt.excess=Number((opt.excess*1.609344).toFixed(2))
+ const cross=settings?pref.cross:['manual','import','ideal'].includes($('mode').value)&&$('cross').checked
+ if(cross&&!settings&&(!pref.cross||pref.id!==chosen)&&!await parent.wolfDialog('O outro carro precisa ser da mesma classe. Peso, potência e aderência podem mudar os pontos de frenagem.','confirm','Comparar com outro carro?','Permitir comparação'))return
+ await api('save',{id:settings?pref.id:chosen,mode:settings?pref.mode:$('mode').value,opt,cross})
+ await refresh();msg('Salvo. Os painéis atualizam em alguns segundos.')
+}
+$('pick').onclick=()=>{$('mode').value=chosen.startsWith('I')?'import':'manual';return save(false)}
+$('pickIdeal').onclick=()=>{$('mode').value='ideal';return save(false)}
+$('save').onclick=()=>save(false);$('saveSettings').onclick=()=>save(true)
+$('edit').onclick=$('remove').onclick=async e=>{
+ const remove=e.target.id==='remove'
+ if(remove&&!await parent.wolfDialog('A gravação original da sessão será preservada.','confirm','Excluir referência?','Excluir'))return
+ await api('edit',{id:chosen,remove,title:$('name').value,favorite:$('fav').checked,pressure:$('pressure').value})
+ await refresh();msg('Biblioteca atualizada.')
+}
+$('upload').onclick=async()=>{
+ const f=$('file').files[0];if(!f||f.size>128*1024*1024)throw Error('Escolha um arquivo de até 128 MB.')
+ const meta=Object.fromEntries(Object.keys(fields).map(k=>[k,$('f_'+k).value]))
+ meta.length=Number(meta.length)
+ const r=await api('import',{format:f.name.split('.').pop().toLowerCase(),name:f.name,meta},f)
+ await refresh(r.id);msg('Importada. Canais ausentes · '+(r.missing.join(', ')||'nenhum'))
+}
+for(const b of document.querySelectorAll('[data-fmt]'))b.onclick=async()=>{
+ const format=b.dataset.fmt,blob=await api('export',{id:chosen,format})
+ const a=node('a','');a.href=URL.createObjectURL(blob);a.download='Wolf-'+chosen+'.'+format;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+for(const b of document.querySelectorAll('[data-page]'))b.onclick=()=>{
+ page=b.dataset.page;msg('')
+ for(const t of document.querySelectorAll('[data-page]')){t.classList.toggle('active',b===t);$(t.dataset.page).hidden=b!==t}
+ if(page==='analysis')return run()
+}
+
+function chart(r){
+ const canvas=$('chart'),ctx=canvas.getContext('2d'),w=canvas.width,h=canvas.height,L=r.meta.length
+ ctx.clearRect(0,0,w,h);ctx.font='16px Segoe UI';ctx.fillStyle='#9dbad6';ctx.strokeStyle='#21384d';ctx.setLineDash([])
+ for(let i=0;i<10;i++){const x=i*w/10;ctx.fillText(Math.round(i*L/10)+' m',x+3,h-6);ctx.fillRect(x,h-30,1,4)}
+ for(const [rows,ref] of [[r.actual,false],[r.baseline,true]]){
+  ctx.setLineDash(ref?[7,6]:[]);ctx.lineWidth=2
+  for(const [index,color,base,scale] of [[2,'#64b3ff',150,.4],[1,'#ff687d',275,90],[3,'#ffc35a',174,14]]){
+   ctx.strokeStyle=ref?'#eef7ff':color;ctx.beginPath();let gap=true
+   for(const a of rows){if(a[index]==null){gap=true;continue}ctx[gap?'moveTo':'lineTo'](a[0]/L*w,base-scale*a[index]);gap=false}
+   ctx.stroke()
+  }
+ }
+ canvas.onmousemove=e=>{
+  const d=e.offsetX/canvas.clientWidth*L
+  $('readout').textContent=num(d)+' m · '+[r.actual,r.baseline].map(rows=>{
+   const p=rows.find(p=>p[0]>=d)||rows.at(-1)
+   return num(Wolf.speed(p[2]))+' km/h · freio '+(p[1]==null?'—':num(p[1]*100))+'%'
+  }).join(' / ')
+ }
+}
+const metrics={at:'Relógio',duration:'Freando (s)',start:'Início m',end:'Fim m',entry:'Entrada',final:'Final',low:'Mín.',distance:'Dist. m',decel:'Pico g',mean:'Média g',rise:'Até pico',peak:'Pedal %',turn:'Esterço %',trail:'Trail s',intensity:'Trail %',abs:'ABS s',percent:'ABS %',turning_abs:'ABS virando s',lock:'Trava? s',delay:'Até acelerar',yaw:'Yaw entrada °/s',rotation:'Yaw pico °/s',map:'ABS mapa'}
+async function run(){
+ const id=$('target').value,v=++version
+ $('results').hidden=true
+ if(!id)return msg('Grave ou importe uma volta para comparar.')
+ msg('Alinhando por distância…')
+ const r=await api('report',{id})
+ if(version!==v)return
+ msg(id===r.reference?'Mesma volta nos dois lados. Selecione outra para ver diferenças.':r.meta.car!==r.other.car?'Atenção · carros diferentes da mesma classe.':'')
+ $('results').hidden=false
+ $('summary').replaceChildren()
+ for(const [title,value,m,step] of [['Atual',r.meta.duration,r.meta,r.step],[r.other.ideal?'Ideal · S'+r.other.session+' · '+r.other.sectors.map(n=>'V'+n).join(' / '):'Ref. '+(rows.find(x=>x.id===r.reference)?.title||''),r.other.duration,r.other,r.refstep],['Diferença',r.delta,null,0]]){
+  const box=node('article','');box.append(node('small',title),node('div',m?lapTime(value):(value>0?'+':'')+num(value,3)+' s','metric '+(m?'':value>0?'bad':'good')),
+  node('small',m?'ABS '+(m.abs??'—')+' · Max Brake Pressure '+(m.pressure||'—')+' · '+num(step)+' m/amostra':'Ganhos em verde · perdas em vermelho'));$('summary').append(box)
+ }
+ const total=events=>events.reduce((s,e)=>s+e.duration,0)
+ const braking=node('article','')
+ braking.append(node('small','Tempo total de frenagem'),node('div',num(total(r.events),2)+' s','metric'),node('small',(r.other.ideal?'Ideal teórica':'Referência')+' · '+num(total(r.base),2)+' s'))
+ $('summary').append(braking)
+ chart(r)
+ $('cards').replaceChildren()
+ for(const z of r.zones){
+  const a=node('article','',z.loss>0?'loss':'')
+  a.append(node('h3','C'+z.number+'　'+(z.loss>0?'+':'')+num(z.loss,3)+' s',z.loss>0?'bad':'good'),node('small',num(z.a,0)+' → '+num(z.b,0)+' m'),
+  node('p',z.facts.join(' · ')||'Sem diferenças mensuráveis nos canais disponíveis.'))
+  if(z.hint)a.append(node('small','Possível oportunidade · '+z.hint))
+  $('cards').append(a)
+ }
+ if(!r.zones.length)$('cards').append(node('p','Nenhuma zona detectada. Confira canais e limiares.'))
+ const table=$('events');table.replaceChildren()
+ const head=table.insertRow();for(const t of ['Volta',...Object.values(metrics)])head.append(node('th',t))
+ const events=[...r.events.map(e=>({...e,name:'Atual'})),...r.base.map(e=>({...e,name:r.other.ideal?'Ideal':'Ref.'}))].sort((a,b)=>a.start-b.start)
+ for(const e of events){
+  const tr=table.insertRow();tr.insertCell().textContent=e.name
+  for(const k in metrics)tr.insertCell().textContent=k==='at'?lapTime(e[k]):e[k]==null?'—':num(Wolf.display(k,e[k])*(['peak','turn','intensity'].includes(k)?100:1),k==='map'?0:2)
+ }
+}
+$('run').onclick=run;$('target').onchange=()=>{$('auto').checked=false;return run()}
+setInterval(async()=>{
+ if(page!=='analysis'||!$('auto').checked||document.hidden)return
+ const data=await api('list')
+ if(data.rows[0]?.id!==rows[0]?.id){await refresh();await run()}
+},5000)
+refresh()
+</script></html>

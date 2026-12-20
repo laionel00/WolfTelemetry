@@ -1,6 +1,6 @@
 <style>
-#overlayPage .hudGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(225px,1fr));gap:14px}
-#overlayPage article{border:1px solid #30485d;border-radius:14px;background:#112236;padding:13px}
+#overlayPage .hudGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(225px,1fr));gap:10px}
+#overlayPage article{border:1px solid #30485d;border-radius:14px;background:#112236;padding:9px}
 #overlayPage article:has(> label > input:checked){border-color:#31c8ab;background:#112c37}
 #overlayPage label,.hudBar{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .hudBar{flex-wrap:wrap;margin:18px 0}
@@ -22,7 +22,7 @@
 #overlayPage #hudSearch{flex:1;min-width:120px}
 #overlayPage #hudStatus{font-size:13px;color:#abbed0;margin:10px 0 14px}
 #overlayPage .hudFilters{border-top:1px solid #30485d;padding-top:14px}
-#overlayPage .hudTitle{margin-bottom:14px;gap:14px}
+#overlayPage .hudTitle{margin-bottom:14px;gap:10px}
 #overlayPage .hudTitle h1{margin:0}
 #overlayPage .hudGrid{grid-template-columns:repeat(auto-fit,minmax(min(225px,100%),1fr))}
 #hudDialog{width:min(460px,94vw);max-height:90vh;box-sizing:border-box;box-shadow:0 22px 70px #0009;overflow:hidden}
@@ -38,7 +38,7 @@
 #hudDialog fieldset{background:#0d1b2b}
 #hudDialog legend{color:#5be5c8;padding:0 6px}
 @media(max-width:850px){#overlayPage .hudGroup:last-child{margin-left:0}#overlayPage .hudTools{padding:12px}}
-.hudDemo{display:grid;place-content:center;text-align:center;white-space:pre;height:88px;background:#081523;border-radius:9px;color:#50e2bd;font:bold 20px/1.4 Consolas;margin-bottom:10px}
+.hudDemo{display:grid;place-content:center;text-align:center;white-space:pre;height:72px;background:#081523;border-radius:9px;color:#50e2bd;font:bold 20px/1.4 Consolas;margin-bottom:10px}
 #overlayPage p{line-height:1.5}
 #overlayPage article p{font-size:13px;min-height:40px;margin:6px 0}
 #hudDialog header{cursor:move;touch-action:none;user-select:none}
@@ -76,6 +76,11 @@
 </style>
 <script>
 const hudCatalog={
+ radar:['Radar de proximidade','  ▴    ▥\n ▥  ◆   \n     ▥  ','Carros próximos por classe. Ajuste o alcance e as cores.'],
+ network:['Conexão','LMU 179 ms   120 FPS','Ping registrado pelo LMU · FPS via RTSS · sensores opcionais.'],
+ analyzer:['Wolf Brake Analyzer','FL  74%   73%  FR\nABS  ·  SLIP','Pressão, rodas, temperaturas e dinâmica da frenagem.'],
+ corner:['Wolf Corner Coach','C3   Freio em 62 m\nMín 132 km/h','Próxima curva e avisos. Configure em Voltas de Referência.'],
+ live:['Wolf Live Reference','Δ −0,238 s\n━ Atual   ┄ Ref.','Dez canais sincronizados por distância.'],
  gear:['Marcha','5   209 km/h\n━━━━━━━────','Modelo, velocidade e aviso de troca por porcentagem.'],
  pedals:['Pedais','F  ▰▰▱▱▱  40\nA  ▰▰▰▰▱  80','Freio e acelerador em porcentagem.'],
  wheel:['Volante','◴  +26°','Ângulo, TC, ABS e alerta de perda de aderência.'],
@@ -89,6 +94,28 @@ const hudCatalog={
  weather:['Tempo','22° 21° 20° 19°\n10% 20% 45% 60%','Previsão, temperatura da pista, umidade e aderência.'],
  fuel:['Combustível','7,54 L/v  9,17% EV\nAbastecer 18,4 L','Consumo, energia virtual e abastecimento estimado até a chegada.']
 }
+if(Wolf.prefs.lang==='en'){
+ const info={
+  radar:'Nearby cars by class. Adjust the range and colors.',
+  network:'LMU recorded ping · FPS via RTSS · optional sensors.',
+  analyzer:'Brake pressure, wheel speeds, temperatures and braking dynamics.',
+  corner:'Upcoming corner and warnings. Configure in Reference laps.',
+  live:'Ten channels synchronized by distance.', gear:'Car model, speed and shift alert.',
+  pedals:'Brake and throttle percentages.', wheel:'Steering angle, TC, ABS and grip warning.',
+  trace:'Up to 11 channels in custom order, from 2 to 60 seconds.',
+  lift:'Coasting, TC and ABS activity.', delta:'Time and speed vs session or all-time best.',
+  brakes:'Disc temperatures, trends, averages and peaks.', tyres:'Compound, temperature and detailed wheel view.',
+  engine:'Oil and water temperature trends per lap.', damage:'Aero, body, suspension and tyres. Full data requires REST.',
+  weather:'Forecast, track temperature, wetness and grip.', fuel:'Fuel usage, virtual energy and estimated refuelling.'
+ }
+ for(const [key,row] of Object.entries(hudCatalog)){
+   row[0]=Wolf.english[key];row[2]=info[key]
+ }
+}
+for(const [key,row] of Object.entries(hudCatalog)){
+ if(Wolf.prefs.speed==='mph')row[1]=row[1].replace(/([0-9.]+) km\/h/g,(_,v)=>Wolf.speed(+v).toFixed(v.includes('.')?1:0)+' mph')
+ if(['engine','brakes','tyres','weather'].includes(key))row[1]=row[1].replace(/(\d+)°/g,(_,v)=>Math.round(Wolf.temp(+v))+'°')
+}
 let hudConfig, hudSaving=Promise.resolve()
 const hudSignals={abs:'Ativação do ABS',tc:'Ativação do TC',brake:'Freio',throttle:'Acelerador',slip:'Patinagem',lock:'Travamento',clutch:'Embreagem',ffb:'FFB',steer:'Direção',speed:'Velocidade',balance:'Diferença de ângulo de deriva'}
 const discPalettes={
@@ -99,6 +126,26 @@ const discPalettes={
 const discZones=['cold','warm','ideal','hot','over']
 const discLimits=['low','ideal_low','ideal_high','high']
 const discDefaults=[250,350,600,690]
+const fahrenheit=Wolf.prefs.temp==='°F'
+function temperatureInputs(fields){
+ if(!fahrenheit)return
+ for(const el of fields.querySelectorAll('input[type=number]')){
+  const delta=el.dataset.field==='stable'
+  if(!delta&&!el.hasAttribute('data-limit')&&!el.hasAttribute('data-start')&&!el.closest('.heatRow'))continue
+  const convert=v=>Number((Number(v)*1.8+(delta?0:32)).toFixed(2))
+  el.dataset.fahrenheit=delta?'delta':'absolute'
+  if(el.value!=='')el.value=convert(el.value)
+  if(el.min!=='')el.min=convert(el.min)
+  if(el.max!=='')el.max=convert(el.max)
+  el.step='any'
+  if(el.ariaLabel)el.ariaLabel=el.ariaLabel.replaceAll('°C','°F')
+ }
+}
+function canonicalValue(el){
+ const n=Number(el.value)
+ if(!el.dataset.fahrenheit)return n
+ return el.dataset.fahrenheit==='delta'?Number((n/1.8).toFixed(3)):Math.round((n-32)/1.8)
+}
 function brakeOptions(item){
  const temp=(i,copy=false)=>`<input type="number" aria-label="${['Início da faixa de uso','Início da faixa ideal','Fim da faixa ideal','Fim da faixa de uso'][i]} em °C" required min="0" max="2000" data-limit="${i}" ${copy?'':'data-field="'+discLimits[i]+'"'} value="${item[discLimits[i]]}">`
  const ranges=[`&lt; ${temp(0)}`,`${temp(0,true)} a &lt; ${temp(1)}`,`${temp(1,true)} a ${temp(2)}`,`&gt; ${temp(2,true)} até ${temp(3)}`,`&gt; ${temp(3,true)}`]
@@ -116,7 +163,7 @@ function setupBrakes(fields){
  const colors=discZones.map(id=>fields.querySelector('[data-field='+id+']'))
  const inputs=discLimits.map(id=>fields.querySelector('[data-field='+id+']'))
  const preview=()=>{
-  const [a,b,c,d]=inputs.map(el=>Number(el.value))
+  const [a,b,c,d]=inputs.map(canonicalValue)
   const ok=a<b&&b<c&&c<d
   $('tempError').textContent=ok?'':'Use quatro temperaturas em ordem crescente.'
   inputs[3].setCustomValidity($('tempError').textContent)
@@ -135,7 +182,7 @@ function setupBrakes(fields){
   preview()
  }
  $('discRestore').onclick=()=>{
-  for(const el of limits)el.value=discDefaults[el.dataset.limit]
+  for(const el of limits)el.value=Wolf.temp(discDefaults[el.dataset.limit])
   preview()
  }
  for(const el of colors)el.oninput=preview
@@ -186,23 +233,23 @@ function setupThermal(fields,k){
  updateTrends()
  const inputs=Object.keys(defaults).filter(id=>typeof defaults[id]==='number').map(get)
  function refresh(){
-  const values=inputs.map(el=>Number(el.value))
+  const values=inputs.map(canonicalValue)
   const valid=values.every((v,i)=>i===0||(k==='engine'&&i===2)||v>values[i-1])
   const msg=valid?'':'Use limites crescentes em cada faixa.'
   $('thermalError').textContent=msg
   inputs[0].setCustomValidity(msg)
   starts.forEach((el,i)=>{
-   if(document.activeElement!==el)el.value=inputs[i].value===''?'':values[i]+1
+   if(document.activeElement!==el)el.value=inputs[i].value===''?'':Number(Wolf.temp(values[i]+1).toFixed(2))
   })
  }
  starts.forEach((el,i)=>el.oninput=()=>{
-  inputs[i].value=el.value===''?'':Number(el.value)-1
+  inputs[i].value=el.value===''?'':Number((Number(el.value)-(fahrenheit?1.8:1)).toFixed(2))
   refresh()
  })
  for(const input of inputs)input.oninput=refresh
  for(const [button,type] of [['resetThermalLimits','number'],['resetThermalColors','string']]){
   $(button).onclick=()=>{
-   for(const [id,value] of Object.entries(defaults))if(typeof value===type)get(id).value=value
+   for(const [id,value] of Object.entries(defaults))if(typeof value===type)get(id).value=Wolf.temp(value)
    refresh()
   }
  }
@@ -211,6 +258,34 @@ function setupThermal(fields,k){
 function panelOptions(k,item){
  const toggle=(id,name)=>`<label>${name}<input type="checkbox" data-field="${id}" ${item[id]?'checked':''}></label>`
  const range=(id,name,min,max,suffix)=>`<label>${name}<input type="range" data-field="${id}" data-unit="${suffix}" min="${min}" max="${max}" value="${item[id]}"><output>${item[id]}${suffix}</output></label>`
+ const en=Wolf.prefs.lang==='en'
+ if(k==='radar'){
+  const classes={hyper:'Hypercar / LMDh',lmp2:'LMP2',lmp3:'LMP3',gt3:'LMGT3 / GT3',gte:'GTE',other:en?'Other classes':'Outras classes'}
+  return toggle('nearby_only',en?'Show only when a car is in range':'Mostrar só quando houver carro no alcance')+
+    '<small>'+(en?'Uncheck to move the radar when alone.':'Para mover o radar sem carros por perto, desmarque esta opção.')+'</small>'+
+    range('radius',en?'Range':'Alcance',8,60,' m')+
+    '<small>'+(en?'You are the white car, facing up. Amber and red indicate a car alongside.':'Seu carro é branco e aponta para cima. Amarelo e vermelho avisam quando há um carro ao lado.')+'</small>'+
+    '<fieldset class="switchGroup"><legend>'+(en?'Class colors':'Cores por classe')+'</legend>'+
+    Object.entries(classes).map(([id,title])=>'<label>'+title+'<input type="color" data-field="'+id+'" value="'+item[id]+'"></label>').join('')+'</fieldset>'
+ }
+ if(k==='lift')return toggle('minimal',en?'Compact bar and status':'Barra e estado compactos')+
+   '<small>'+(en?'TC and ABS remain visible while active.':'Os avisos de TC e ABS continuam aparecendo quando ativos.')+'</small>'
+ if(k==='network'){
+   const sensors={cpu_percent:'CPU total',ram_percent:'RAM',lmu_cpu_percent:'LMU CPU',lmu_ram_mb:'LMU RAM',
+     wolf_cpu:'Wolf CPU',wolf_ram:'Wolf RAM',gpu_percent:en?'GPU usage':'GPU uso',gpu_vram_mb:'GPU VRAM',
+     cpu_temperature_c:'Temp. CPU',gpu_temperature_c:en?'Hottest GPU':'GPU mais quente'}
+   return '<small>'+(en?'Last LMU server ping. Amber shows the age in seconds after 30 s. A dash means unavailable.':'Último ping do servidor registrado pelo LMU. Após 30 s, a idade da leitura aparece em amarelo. Traço indica leitura indisponível.')+'</small>'+
+     '<fieldset class="switchGroup"><legend>'+(en?'Add to ping and FPS':'Exibir junto com ping e FPS')+'</legend>'+
+     Object.entries(sensors).map(([key,name])=>toggle(key,name)).join('')+'</fieldset>'
+ }
+ if(k==='corner'){
+  const fields={title:'Título',lap_time:'Tempo da volta de referência',number:'Número da curva',cue:'Distância e aviso de frenagem',entry:'Velocidade de entrada',low:'Velocidade mínima',exit:'Velocidade de saída',apex:'Distância até o ápice estimado',gear:'Marcha',peak:'Freio da referência',brake_time:'Início e duração da frenagem',min_delta:'Diferença de velocidade mínima',gas_delta:'Diferença na aceleração',samples:'Resolução das amostras',notice:'Lembrete sobre aderência'}
+  return '<fieldset class="switchGroup"><legend>Aviso amarelo antes da frenagem</legend>'+
+    ['50','30','20','0'].map(d=>'<label>'+(d==='0'?'Desativado':d+' m')+'<input type="radio" name="cornerDistance" value="'+d+'" '+(String(item.yellow)===d?'checked':'')+'></label>').join('')+
+    '</fieldset><small>A cor muda até o ponto de referência ou até você frear. O áudio é independente.</small><fieldset class="switchGroup"><legend>Mostrar no painel</legend>'+
+    Object.entries(fields).map(([id,title])=>toggle(id,title)).join('')+'</fieldset><small>Se desligar tudo, o aviso de frenagem permanece. Configure os sons em Voltas de Referência.</small>'
+ }
+ if(k==='live')return '<small>Escolha a volta, os limiares e os avisos em Voltas de Referência. Os sons exigem Corner Coach ativo e painéis fixos.</small>'
  if(k==='gear')return gearOptions(item)
  if(k==='pedals')return range('width','Largura',150,600,' px')+toggle('vertical','Barras verticais')+'<small>Desative para usar barras horizontais.</small>'
  if(k==='wheel')return toggle('degrees','Mostrar graus')+toggle('alerts','Alertas de TC, ABS e aderência')+range('span','Rotação reserva',90,2160,'°')+'<small>Usada apenas quando o LMU e a garagem não informam a rotação total.</small>'+'<small>SLIP indica uma estimativa pelas rodas. Desative os dois controles para ver apenas o volante.</small>'
@@ -260,9 +335,18 @@ function panelOptions(k,item){
  <div id="hudSignals">${keys.map(key=>`<div class="traceRow" draggable="true" data-signal="${key}"><span>⠿</span><label>${hudSignals[key]}<input type="checkbox" ${item.channels?.includes(key)?'checked':''}></label><button type="button" data-step="-1" aria-label="Subir ${hudSignals[key]}">↑</button><button type="button" data-step="1" aria-label="Descer ${hudSignals[key]}">↓</button></div>`).join('')}</div><small role="alert" id="traceError"></small>`
 }
 function gearOptions(item){
- return `<fieldset style="margin:12px 0;border:1px solid #34506a;border-radius:10px"><legend>Mostrar no painel</legend>
- ${[['show_speed','Velocidade'],['show_rpm','RPM atual e %'],['show_target','Valor da troca'],['show_bar','Barra de RPM']].map(([field,title])=>`<label>${title}<input type="checkbox" data-field="${field}" ${item[field]?'checked':''}></label>`).join('')}
- </fieldset><small>Desative os quatro para exibir só o aro da marcha e o nome abreviado do carro.</small>
+ const en=Wolf.prefs.lang==='en'
+ const styles=en?{classic:'Classic',racing:'Racing · side arcs',leds:'LED strip',wings:'Converging bars'}:
+   {classic:'Clássico',racing:'Racing · arcos laterais',leds:'Fileira de LEDs',wings:'Barras convergentes'}
+ return `<label>${en?'Style':'Estilo'}<select data-field="style">${Object.entries(styles).map(([id,title])=>'<option value="'+id+'" '+(item.style===id?'selected':'')+'>'+title+'</option>').join('')}</select></label>
+ <label>${en?'Flash the entire panel at shift RPM':'Piscar o painel inteiro na troca'}<input type="checkbox" data-field="full_flash" ${item.full_flash?'checked':''}></label>
+ <small>${en?'Uses the shift color and timing below. Turn on the background to enable flashing.':'Usa a cor de troca, a duração e o intervalo abaixo. Sem fundo, as cores continuam visíveis e o pisca fica desligado.'}</small>
+ <label>Duração do pisca (s)<input style="width:80px" required type="number" data-field="flash_seconds" min="0" max="15" step="0.1" value="${item.flash_seconds}"></label>
+ <small>0 mantém o pisca enquanto estiver na faixa de troca. Depois do tempo escolhido, o aviso fica fixo até sair da faixa.</small>
+ <label>Intervalo entre mudanças (ms)<input style="width:80px" required type="number" data-field="flash_ms" min="200" max="1000" step="1" value="${item.flash_ms}"></label>
+ <fieldset style="margin:12px 0;border:1px solid #34506a;border-radius:10px"><legend>Mostrar no painel</legend>
+ ${[['show_model','Nome do carro'],['show_speed','Velocidade'],['show_unit','Unidade km/h'],['show_gear','Marcha'],['show_rpm','RPM atual'],['show_rpm_pct','RPM atual em %'],['show_target','RPM de troca'],['show_target_pct','Troca em %'],['show_bar','Barra ou arcos de RPM'],['show_marker','Marca de troca na barra ou nos arcos'],['show_limiter','Aviso de limitador']].map(([field,title])=>`<label>${title}<input type="checkbox" data-field="${field}" ${item[field]?'checked':''}></label>`).join('')}
+ </fieldset><small>Para ver só a velocidade, deixe marcada apenas Velocidade. A unidade km/h é opcional.</small>
  <label id="hudNormal">Troca (% do limite)<input style="width:80px" required type="number" data-field="percent" min="1" max="100" step="0.1" value="${item.percent}"></label>
  <small id="hudNormalHint">O Wolf recalcula a rotação de troca conforme o limite do carro em uso.</small>
  <label>Antecipação (p.p.)<input style="width:75px" required type="number" data-field="lead" min="1" max="20" step="0.1" value="${item.lead}"></label>
@@ -343,7 +427,7 @@ async function showOverlays(){
   const match=entries.filter(([k,[title]])=>title.toLowerCase().includes($('hudSearch').value.toLowerCase())&&(filter==='all'||hudConfig[k].on===(filter==='on')))
   $('hudGrid').innerHTML=match.map(([k,[title,demo,info]])=>{
    const item=hudConfig[k]
-   return `<article data-key="${k}"><div class="hudDemo">${demo}</div><label><b>${title}</b><input type="checkbox" ${item.on?'checked':''}></label><p class="muted">${info}</p>
+   return `<article data-key="${k}"><div class="hudDemo">${demo}</div><label><b title="${title}">${Wolf.icons[k]} ${Wolf.prefs.icons==="only"?"":title}</b><input aria-label="${title}" type="checkbox" ${item.on?'checked':''}></label><p class="muted">${info}</p>
     <button type="button" class="hudConfigure" aria-haspopup="dialog" aria-label="Configurar ${title}"><span aria-hidden="true">⚙</span> Configurar</button></article>`
   }).join('')||'Nenhum painel encontrado.'
  }
@@ -415,7 +499,16 @@ async function showOverlays(){
   const k=button.closest('article').dataset.key,item=hudConfig[k]
   dialog.dataset.key=k
   $('hudHeading').textContent='Configurar '+hudCatalog[k][0]
-  fields.innerHTML=`${[['size','Escala',60,180],['alpha','Opacidade',25,100]].map(([id,name,min,max])=>`<label>${name}<input type="range" data-field="${id}" min="${min}" max="${max}" value="${item[id]}"><output>${item[id]}%</output></label>`).join('')}${panelOptions(k,item)}`
+  fields.innerHTML=`<label>${Wolf.prefs.lang==='en'?'Show background':'Mostrar fundo'}<input type="checkbox" data-field="background" ${item.background!==false?'checked':''}></label>${[['size','Escala',60,180],['alpha','Opacidade',25,100]].map(([id,name,min,max])=>`<label>${name}<input type="range" data-field="${id}" min="${min}" max="${max}" value="${item[id]}"><output>${item[id]}%</output></label>`).join('')}${panelOptions(k,item)}`
+  if(k==='gear'){
+   const background=fields.querySelector('[data-field=background]')
+   const full=fields.querySelector('[data-field=full_flash]')
+   background.onchange=()=>{
+    full.disabled=!background.checked
+    full.closest('label').style.opacity=full.disabled?'.5':'1'
+   }
+   background.onchange()
+  }
   if(k==='fuel'){
    const leader=fields.querySelector('[data-field=use_leader]')
    const updateMode=()=>{
@@ -469,6 +562,7 @@ async function showOverlays(){
    for(const el of fields.querySelectorAll('input[type=checkbox]'))el.onchange=updateWeather
    updateWeather()
   }
+  if(['brakes','engine','tyres'].includes(k))temperatureInputs(fields)
   if(k==='brakes')setupBrakes(fields)
   if(k==='engine'||k==='tyres')setupThermal(fields,k)
   vehicle=null
@@ -532,9 +626,10 @@ async function showOverlays(){
    const live=$('liveTrend').checked,lap=$('lapTrend').checked
    item.trend=live?(lap?'both':'second'):(lap?'lap':'off')
   }
+  if(dialog.dataset.key==='corner')item.yellow=fields.querySelector('input[name=cornerDistance]:checked').value
   for(const el of fields.querySelectorAll('[data-field]')){
    if(el.disabled)continue
-   item[el.dataset.field]=el.type==='checkbox'?el.checked:(el.type==='color'||el.tagName==='SELECT')?el.value:Number(el.value)
+   item[el.dataset.field]=el.type==='checkbox'?el.checked:(el.type==='color'||el.tagName==='SELECT')?el.value:canonicalValue(el)
   }
   dialog.close()
   saveHud()

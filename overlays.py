@@ -1,4 +1,7 @@
 """Wolf desktop HUD. One Tk process, one shared-memory reader."""
+import preferences
+import radar
+import coach_live
 import ctypes
 import json
 import math
@@ -15,7 +18,8 @@ from urllib.request import urlopen
 TITLES = dict(brakes="Freios · °C", damage="Integridade", engine="Motor · °C",
               gear="Marcha · km/h", lift="Alívio e rolagem", pedals="Pedais · %",
               delta="Δ velocidade · km/h", wheel="Volante", trace="Últimos 6 s",
-              tyres="Pneus", weather="Tempo", fuel="Combustível")
+              tyres="Pneus", weather="Tempo", fuel="Combustível",
+              analyzer='Wolf Brake Analyzer',corner='Wolf Corner Coach',live='Wolf Live Reference',network='Conexão',radar='Radar de proximidade')
 
 
 class Usage:
@@ -65,7 +69,13 @@ def load(path):
 COLORS = dict(normal='#389aff', near='#37e579', change='#ff344e', cut='#bc79ff')
 
 
-GEAR_FIELDS = ('show_speed','show_rpm','show_target','show_bar')
+GEAR_FIELDS = ('show_speed','show_rpm','show_target','show_bar','show_model','show_gear',
+               'show_rpm_pct','show_target_pct','show_limiter','show_unit','show_marker')
+
+
+def gear_rows(opt):
+    return [field for field in GEAR_FIELDS[:3] if opt[field] or
+            (field!='show_speed' and opt[field+'_pct'])]
 
 
 BRAKE_LIMITS = dict(low=250,ideal_low=350,ideal_high=600,high=690)
@@ -182,14 +192,15 @@ def temperature_trend(opt,stats,rates,i,mode):
     change = stats.delta[i] if per_lap else rates[i]
     if change is None:
         return '—','#93b1c9'
+    magnitude = abs(change)*(1.8 if DISPLAY.get("temp")=="°F" else 1)
     if per_lap:
         if abs(round(change,1)) <= opt['stable']:
             return 'Estável','#bdd2df'
-        number = f'{abs(change):.1f}'
+        number = f'{magnitude:.1f}'
     else:
         if abs(change)<.0005:
             return 'Estável','#bdd2df'
-        number = '<0,01' if abs(change)<.01 else f'{abs(change):.2f}'.replace('.',',')
+        number = '<0,01' if magnitude<.01 else f'{magnitude:.2f}'.replace('.',',')
     if change>0:
         return f'▲ +{number}°' if not number.startswith('<') else f'▲ {number}°','#ffac4b'
     return f'▼ -{number}°' if not number.startswith('<') else f'▼ {number}°','#63c7ff'
@@ -241,7 +252,38 @@ def weather_height(opt):
     return 14+(60+19*opt['air']+17*opt['rain'] if slots else 0)+28*bool(opt['track'] or opt['wet'])+26*opt['grip']
 
 
+METRICS = {
+    "cpu_percent":("CPU","%"), "ram_percent":("RAM","%"),
+    "lmu_cpu_percent":("LMU CPU","%"), "lmu_ram_mb":("LMU RAM","MB"),
+    "wolf_cpu":("Wolf CPU","%"), "wolf_ram":("Wolf RAM","%"),
+    "gpu_percent":("GPU","%"), "gpu_vram_mb":("VRAM","MB"),
+    "cpu_temperature_c":("CPU","°C"), "gpu_temperature_c":("GPU","°C")
+}
+
+
+def network_columns(opt):
+    left = 224
+    for key,(name,unit) in METRICS.items():
+        if opt.get(key):
+            width = 8*(len(name)+(9 if unit=="MB" else 8))+10
+            yield key,left,width
+            left += width
+
+
+def clear_background(key,opt):
+    return not opt.get("background",True)
+
+
 def panel_size(key, opt):
+    if key=='radar': return 236,240
+    if key=="network":
+        return 224+sum(width for _,_,width in network_columns(opt)),24
+    if key=="lift" and opt.get("minimal"):
+        return 206,44
+    if key=='corner':
+        return 402,coach_live.corner_height(coach_live.corner_options(opt))
+    if key in coach_live.PANELS:
+        return coach_live.PANELS[key]
     if key=='fuel':
         return 364,264
     if key=='delta' and opt['display']!='both':
@@ -264,7 +306,9 @@ def panel_size(key, opt):
         return 96,96
     if key != 'gear':
         return 206,100
-    wide = any(opt[field] for field in GEAR_FIELDS[:3])
+    if opt.get('style') in ('racing','leds','wings'):
+        return 272,136
+    wide = bool(gear_rows(opt))
     return (206 if wide else 76), (100 if opt['show_bar'] else 89)
 
 
@@ -275,9 +319,15 @@ def normalize(data):
     for key in TITLES:
         item = data.get(key)
         item = item if isinstance(item, dict) else {}
-        result[key] = dict(on=bool(item.get('on')),
+        result[key] = dict(on=bool(item.get('on')), background=bool(item.get('background',True)),
                            size=max(60,min(180,int(item.get('size',100)))),
                            alpha=max(25,min(100,int(item.get('alpha',92)))))
+    result['radar'].update(radar.options(data.get('radar')))
+    network=data.get('network')
+    result['network'].update({k:bool(isinstance(network,dict) and network.get(k)) for k in METRICS})
+    lift=data.get('lift')
+    result['lift']['minimal']=bool(isinstance(lift,dict) and lift.get('minimal'))
+    result['corner'].update(coach_live.corner_options(data.get('corner') if isinstance(data.get('corner'),dict) else {}))
     weather = data.get('weather') if isinstance(data.get('weather'),dict) else {}
     result['weather'].update({k:bool(weather.get(k,True)) for k in WEATHER_FIELDS})
     if not any(result['weather'][k] for k in ('now','forecast','track','wet','grip')):
@@ -321,7 +371,11 @@ def normalize(data):
     gear = data.get('gear') if isinstance(data.get('gear'),dict) else {}
     rpm = int(gear.get('shift') or 0)
     pct = gear.get('percent', rpm if 0 < rpm <= 100 else 98)
-    result['gear'].update(percent=max(1,min(100,float(pct))),
+    result['gear'].update(style=gear.get('style') if gear.get('style') in ('racing','leds','wings') else 'classic',
+                          full_flash=bool(gear.get('full_flash',gear.get('style')=='racing')),
+                          flash_seconds=max(0,min(15,float(gear.get('flash_seconds',0)))),
+                          flash_ms=max(200,min(1000,int(gear.get('flash_ms',250)))),
+                          percent=max(1,min(100,float(pct))),
                           lead=max(1,min(20,float(gear.get('lead',5)))))
     profiles = result['gear']['profiles'] = {}
     raw = gear.get('profiles',{})
@@ -334,7 +388,7 @@ def normalize(data):
                     type(v) is int and 1 <= v <= 50000 for v in values):
                 profiles[model] = dict(advanced=bool(profile.get('advanced')),rpm=values.copy())
     for field in GEAR_FIELDS:
-        result['gear'][field] = bool(gear.get(field,True))
+        result['gear'][field] = bool(gear.get(field,gear.get(field.removesuffix('_pct'),True)))
     for field,default in COLORS.items():
         color = str(gear.get(field,''))
         result['gear'][field] = color if re.fullmatch('#[0-9a-fA-F]{6}',color) else default
@@ -374,6 +428,14 @@ class Manager:
                 self.writer.send((self.config, reset))
             return self.config
 
+    def publish_metrics(self,status):
+        with self.lock:
+            if self.config['network']['on'] and self.process and self.process.is_alive():
+                try:
+                    self.writer.send((None,{k:status.get(k) for k in METRICS}))
+                except (OSError,ValueError):
+                    pass
+
     def close(self):
         if self.process:
             self.writer.close()
@@ -398,6 +460,7 @@ def forecast(data, session):
 
 class Rest:
     def __init__(self):
+        self.closed = False
         self.enabled = set()
         self.values = {}
         threading.Thread(target=self.poll, daemon=True).start()
@@ -409,7 +472,7 @@ class Rest:
         setup = SetupRestReader(port=port,interval=5)
         paths = {'monitor':'sessions/GetGameState','fuel':'garage/UIScreen/TireManagement','weather':'sessions/weather','damage':'garage/UIScreen/RepairAndRefuel'}
         due = dict.fromkeys(paths,0)
-        while True:
+        while not self.closed:
             if 'wheel' in self.enabled:
                 payload = setup.poll()
                 if payload:
@@ -429,19 +492,23 @@ class Rest:
                             self.values[key] = {'expectedUsage':payload.get('expectedUsage')} if key=='fuel' else payload
                     except (OSError,ValueError):
                         self.values.pop(key,None)
-                    due[key] = time.monotonic() + {'weather':10,'monitor':.5}.get(key,1)
-            time.sleep(.3)
+                    due[key] = time.monotonic() + {'weather':10,'monitor':.2}.get(key,1)
+            time.sleep(.2)
 
 
 class SignalFilter:
     def __init__(self):
         self.stamp = self.started = self.changed = None
 
-    def update(self, sample, now, options):
+    def update(self, sample, now, options, monitor=None):
         stamp = sample['elapsed']
         if stamp != self.stamp or self.changed is None:
             self.stamp,self.changed = stamp,now
-        paused = sample['game'].get('game_phase')==9 or now-self.changed>=.45
+        # The LMU clock can advance and the flag can stay green in the pause menu.
+        state = monitor if isinstance(monitor,dict) else {}
+        paused = (state.get('MultiStintState')=='PAUSED' or state.get('gamePhase')=='GPHASE_PAUSED'
+                  or state.get('isPaused') is True or sample['game'].get('game_phase')==9
+                  or now-self.changed>=.45)
         if paused or not sample['abs_active'] or sample['brake']*100 < options['abs_brake']:
             self.started = None
         elif self.started is None:
@@ -475,10 +542,15 @@ def run(pipe, folder):
     root = tk.Tk()
     root.withdraw()
     debug_path = folder/'logs'/'overlay-debug.log'
-    debug_path.parent.mkdir(parents=True, exist_ok=True)
+    diagnostic = os.environ.get('WOLF_OVERLAY_DEBUG')=='1'
     def debug(message):
-        with debug_path.open('a', encoding='utf8') as log:
-            log.write(message+'\n')
+        if diagnostic:
+            try:
+                debug_path.parent.mkdir(parents=True, exist_ok=True)
+                with debug_path.open('a', encoding='utf8') as log:
+                    log.write(message+'\n')
+            except OSError:
+                pass
     debug('started')
     user = ctypes.windll.user32
     layout = folder/'overlay_positions.json'
@@ -486,12 +558,16 @@ def run(pipe, folder):
     windows = {}
     config = {}
     rest = Rest()
+    connection = preferences.Connection()
+    metrics = {}
+    display = {}
     history = deque(maxlen=3700)
     reference = Reference(folder/'wolf_telemetry.db')
     reader = None
     check = 0
     drag = {}
     strategy = Strategy()
+    coach = coach_live.Live(folder/'wolf_telemetry.db')
     wear_history = WearHistory()
     thermal = {k:TemperatureHistory() for k in ('tyres','engine')}
     signals = SignalFilter()
@@ -539,22 +615,24 @@ def run(pipe, folder):
                 continue
             win = tk.Toplevel(root)
             win.withdraw()
-            win.configure(bg='#091623')
+            win.configure(bg='#181e2a')
             win.overrideredirect(True)
             win.attributes('-topmost',True,'-alpha',opt['alpha']/100)
             scale = opt['size']/100
             w,h = (round(v*scale) for v in panel_size(key,opt))
-            canvas = tk.Canvas(win,width=w,height=h,bg='#091623',highlightthickness=0)
+            canvas = tk.Canvas(win,width=w,height=h,bg='#181e2a',highlightthickness=0,bd=0)
             if key=='fuel':
                 canvas.strategy = strategy
             if key in thermal:
                 canvas.thermal = thermal[key]
             if key=='tyres':
                 canvas.wear_history = wear_history
+            canvas.coach = coach
             canvas.pack()
             windows[key] = canvas
             rows = max(1,(root.winfo_screenheight()-80)//108)
-            move(key,*positions.get(key,(24+i//rows*214,40+i%rows*108)))
+            origin={'analyzer':(24,40),'corner':(480,40),'live':(480,226)}.get(key,(24+i//rows*214,40+i%rows*108))
+            move(key,*positions.get(key,origin))
             canvas.configure(cursor='' if config['locked'] else 'fleur')
             canvas.bind('<Button-1>',press)
             canvas.bind('<B1-Motion>',lambda e,k=key:motion(e,k))
@@ -571,7 +649,7 @@ def run(pipe, folder):
         user.SetWindowLongW(hwnd,-20,style | 0x08000020 if config['locked'] else style & ~0x08000020)
         gdi = ctypes.windll.gdi32
         gdi.CreateRoundRectRgn.restype = ctypes.c_void_p
-        diameter = round(30*config[key_visible]['size']/100)
+        diameter = round(22*config[key_visible]['size']/100)
         region = ctypes.c_void_p(gdi.CreateRoundRectRgn(0,0,w+1,h+1,diameter,diameter))
         # Windows owns the region after a successful call.
         if region and not user.SetWindowRgn(hwnd,region,True):
@@ -579,11 +657,15 @@ def run(pipe, folder):
         win.attributes('-alpha',config[key_visible]['alpha']/100)
 
     def tick():
-        nonlocal config, reader, check, reference, last_sample, last_seen, signals
+        nonlocal display, config, reader, check, reference, last_sample, last_seen, signals
         try:
             while pipe.poll():
                 previous = config
-                config,reset = pipe.recv()
+                incoming,reset = pipe.recv()
+                if incoming is None:
+                    metrics.update(reset)
+                    continue
+                config = incoming
                 debug('config received')
                 apply(reset,previous)
                 debug('apply completed')
@@ -592,6 +674,7 @@ def run(pipe, folder):
             return
         now = time.monotonic()
         if now >= check:
+            display = preferences.settings(folder)
             check = now+2
             running = any('le mans ultimate' in (p.info['name'] or '').lower()
                           for p in psutil.process_iter(['name']))
@@ -604,10 +687,12 @@ def run(pipe, folder):
                     reader = wolf.LiveReader()
                 except OSError:
                     pass
-        sample = reader.read(hud=True) if reader else None
+        radius = config['radar']['radius'] if 'radar' in windows else 0
+        sample = reader.read(hud=True,radar_range=radius) if reader else None
         paused = False
         if sample and config:
-            paused = signals.update(sample,now,config['trace'])
+            sample['raw_abs']=sample['abs_active']
+            paused = signals.update(sample,now,config['trace'],rest.values.get('monitor'))
             last_sample,last_seen = sample,now
         elif reader and last_sample and now-last_seen < .2:
             return root.after(16,tick)
@@ -620,8 +705,13 @@ def run(pipe, folder):
             rest.enabled.discard('weather')
         if sample and sample['game']['scoring'].get('angle') is not None:
             rest.enabled.discard('wheel')
-        if garage or (config.get('hide_paused') and paused):
-            if garage:
+        coaching = 'corner' in windows or 'live' in windows
+        if not coaching or garage or not sample:
+            coach.reset()
+        elif not paused:
+            coach.update(dict(sample,abs_active=sample['raw_abs']),now,'corner' in windows and config['locked'])
+        if not sample or garage or (config.get('hide_paused') and paused):
+            if not sample or garage:
                 strategy.clean = False
                 history.clear()
             for c in windows.values():
@@ -638,7 +728,22 @@ def run(pipe, folder):
         else:
             history.clear()
         for key,c in windows.items():
-            visible = sample or not config['locked']
+            c.display = display
+            clear = clear_background(key,config[key])
+            if c.__dict__.get('clear') != clear:
+                c.clear = clear
+                background = '#010203' if clear else '#181e2a'
+                c.configure(bg=background)
+                c.master.configure(bg=background)
+                c.master.attributes('-transparentcolor',background if clear else '')
+            if key=="network":
+                c.connection = connection.sample(sample)
+                c.metrics = metrics
+            visible = True
+            if key=='radar' and config[key]['nearby_only']:
+                visible = bool(sample.get('nearby'))
+                if not visible:
+                    c.radar_state = (0,{})
             if key=='fuel' and sample:
                 strategy.observe(sample)
                 c.plan = strategy.calculate(sample,rest.values.get('fuel'),config[key])
@@ -662,6 +767,10 @@ def run(pipe, folder):
     try:
         root.mainloop()
     finally:
+        rest.closed = True
+        if reader: reader.close()
+        coach.worker.shutdown(wait=False,cancel_futures=True)
+        coach.audio.shutdown(wait=False,cancel_futures=True)
         if active:
             timer.timeEndPeriod(1)
 
@@ -691,20 +800,125 @@ def shift_light(sc, gear, opt, now, hold_until=0):
     return target, state, hold_until
 
 
+def arc_gradient():
+    stops=((40,117,255),(25,220,255),(48,232,129),(228,240,64),(255,151,30),(255,34,51))
+    colors=[]
+    for i in range(24):
+        pos=i*(len(stops)-1)/23
+        left=min(int(pos),len(stops)-2)
+        rgb=[round(a+(b-a)*(pos-left)) for a,b in zip(stops[left],stops[left+1])]
+        colors.append('#%02x%02x%02x'%tuple(rgb))
+    return tuple(colors)
+
+
+ARC_COLORS=arc_gradient()
+
+
+def shift_flash(canvas,identity,state,opt,now):
+    if state!='change':
+        canvas.flash_key=None
+        return False
+    if canvas.__dict__.get('flash_key')!=identity:
+        canvas.flash_key=identity
+        canvas.flash_start=now
+    elapsed=now-canvas.flash_start
+    duration=opt['flash_seconds']
+    return (not duration or elapsed<duration) and int(elapsed*1000/opt['flash_ms'])%2==0
+
+
+def temperature(value):
+    return 32+1.8*value if DISPLAY.get("temp")=="°F" else value
+
+
+DISPLAY = {}
+
+
+def overlay_text(c,clear,x,y,text,fill,font):
+    font = (DISPLAY.get("font","Consolas"), *font[1:])
+    stroke = int(DISPLAY.get("outline","1"))
+    if clear and stroke and not isinstance(c,PanelReadout):
+        for dx,dy in ((-stroke,0),(stroke,0),(0,-stroke),(0,stroke)):
+            c.create_text(x+dx,y+dy,text=text,fill="#070a10",font=font)
+    c.create_text(x,y,text=text,fill=fill,font=font)
+
+WORDS = {"ROLANDO":"COASTING","PARADO":"IDLE","FREIO":"BRAKE","ACELERANDO":"THROTTLE",
+         "LIMITADOR":"LIMITER","TROCA":"SHIFT","Troca":"Shift","Estável":"Stable",
+         "Dianteira":"Front","Traseira":"Rear","Suspensão":"Suspension","Lataria":"Body",
+         "Frear em":"Brake in","Zona de frenagem":"Braking zone","Saída":"Exit",
+         "Entrada":"Entry","Ápice est.":"Est. apex","Curva":"Corner","ATIVO":"ON",
+         "Sem LMU":"No LMU","Aderência":"Grip","Comb.":"Fuel","Abastecer":"Refuel",
+         "Pista":"Track","Agora":"Now","Umidade":"Humidity","Pneus":"Tyres",
+         "Motor":"Engine","Marcha":"Gear","Freio":"Brake","Acel.":"Gas",
+         "Melhor":"Best","histórico":"history","sessão":"session",
+         "Sem referência":"No reference","Aguardando LMU":"Waiting for LMU",
+         "Água":"Water","Óleo":"Oil","Últ. volta":"Last lap","Voltas":"Laps",
+         "Combustível":"Fuel","COMBUSTÍVEL":"FUEL","Volta":"Lap","Chuva":"Rain"}
+
+
+def rounded(c,z,x,y,w,h,r,fill,outline=''):
+    r=min(w/2,h/2,r)
+    a,b=x+w,y+h
+    points=(x+r,y,a-r,y,a,y,a,y+r,a,b-r,a,b,a-r,b,x+r,b,x,b,x,b-r,x,y+r,x,y)
+    c.create_polygon(*(v*z for v in points),smooth=True,splinesteps=10,
+                     fill=fill,outline=outline,width=1)
+
+
 def draw(c,key,s,history,delta,rest,locked,options=None):
     c.delete('all')
     opt = options or normalize({})[key]
     width,height = panel_size(key,opt)
+    global DISPLAY
+    DISPLAY = c.__dict__.get("display", {})
+    mph = DISPLAY.get("speed")=="mph"
+    english = DISPLAY.get("lang")=="en"
     compact = width == 76
     z = int(c['width'])/width
     mint,red,white,dim = '#36e1b5','#ff6076','#eff8ff','#93b1c9'
+    flash_ink = None
     def label(x,y,text,size=15,color=white):
-        c.create_text(x*z,y*z,text=text,fill=color,font=('Consolas',-round(size*z),'bold'))
+        if isinstance(text,str):
+            if y==14 and (text in ("Motor · °C","Pneus","Marcha",TITLES[key]) or text.startswith("Melhor ·")):
+                if DISPLAY.get("icons")=="only":
+                    text=preferences.ICONS[key]
+                else:
+                    if english and key not in ("delta","engine","tyres","gear"):
+                        text=preferences.EN[key]+(" · °C" if key=="brakes" else "")
+                    text=preferences.ICONS[key]+" "+text
+            if english:
+                for word,translation in WORDS.items():
+                    text=text.replace(word,translation)
+            text=text.replace("°C",DISPLAY.get("temp","°C"))
+            if mph: text=text.replace("km/h","mph")
+        overlay_text(c,clear,x*z,y*z,text=text,fill=flash_ink or color,font=('Consolas',-round(size*z),'bold'))
     def box(x,y,w,h,color):
+        if clear and color in ('#163349','#123a39','#113b39','#153349','#122639'):
+            return
         c.create_rectangle(x*z,y*z,(x+w)*z,(y+h)*z,fill=color,width=0)
-    if not locked or key!='wheel' or opt['degrees']:
-        box(0,0,width,2,mint if locked else '#ffc556')
-    if s and (key in ('weather','fuel') or (key=='tyres' and opt.get('advanced'))):
+    clear = clear_background(key,opt)
+    if key=='radar':
+        radar.draw(c,z,opt,(s or {}).get('nearby',[]),label,clear)
+        return
+    if not clear:
+        rounded(c,z,1,1,width-2,height-2,10,'#1c2230','#394153' if locked else '#cdab67')
+    if key=="network":
+        info=c.__dict__.get("connection",{})
+        ping,fps=info.get("ping_ms"),info.get("fps")
+        age=info.get("ping_age_s") or 0
+        suffix=f" · {age}s" if age>=30 else ""
+        label(73,12,f"LMU {ping if ping is not None else '—'} ms{suffix}",12,"#ffc064" if suffix else mint)
+        label(184,12,f"{fps if fps is not None else '—'} FPS",12)
+        metrics=c.__dict__.get("metrics",{})
+        for k,left,span in network_columns(opt):
+            name,unit=METRICS[k]
+            n=metrics.get(k)
+            if unit=="°C" and n is not None:
+                n=temperature(n)
+            value='—' if n is None else f'{n:.0f}{unit}' if unit=="MB" else f'{n:.1f}{unit}'
+            label(left+span/2,12,name+' '+value,12,white)
+        return
+    if key=='corner' or (key=='lift' and (clear or opt.get('minimal'))):
+        pass
+    elif s and (key in ('weather','fuel') or (key=='tyres' and opt.get('advanced'))):
         pass
     elif key in ('tyres','engine') and s:
         modes = trend_modes(opt)
@@ -716,13 +930,15 @@ def draw(c,key,s,history,delta,rest,locked,options=None):
             label(103,14,'Pneus',13,dim)
     elif key not in ('gear','wheel','trace','delta') or not s:
         label(width/2,14,'Marcha' if compact else TITLES[key],13,dim)
-    if not locked and not compact:
-        label(12,13,'✥',14,'#ffc556')
     if not s:
-        label(width/2,53,'Sem LMU' if compact else 'Aguardando LMU',14)
+        if key=='gear':
+            c.flash_key=None
+        label(width/2,height/2 if key=='corner' else 53,'Sem LMU' if compact else 'Aguardando LMU',14)
         return
     game = s['game']
     sc = game['scoring']
+    if key in coach_live.PANELS:
+        return coach_live.render(c,key,dict(s,abs_active=s.get('raw_abs',s['abs_active'])),label,box,z,opt)
     t,b = s['throttle'],s['brake']
     if key=='brakes':
         temps = [w['brake_c']-273.15 for w in s['wheels'].values()]
@@ -736,12 +952,12 @@ def draw(c,key,s,history,delta,rest,locked,options=None):
                 continue
             color = brake_color(round(t),opt)
             ink = text_on(color)
-            box(x,y,94,h,color)
-            label(x+40,y+16,f'{t:.0f}°',21,ink)
+            rounded(c,z,x,y,94,h,8,color)
+            label(x+40,y+16,f'{temperature(t):.0f}°',21,ink)
             label(x+80,y+16,stats.trend[i],18,ink)
             if opt['stats']:
-                avg = f'{stats.average[i]:.0f}' if stats.average else '—'
-                peak = f'{stats.peak[i]:.0f}' if stats.peak else '—'
+                avg = f'{temperature(stats.average[i]):.0f}' if stats.average else '—'
+                peak = f'{temperature(stats.peak[i]):.0f}' if stats.peak else '—'
                 label(x+47,y+37,f'Ø{avg} ▲{peak}',12,ink)
     elif key=='tyres':
         badges = compound_badges(sc)
@@ -760,14 +976,14 @@ def draw(c,key,s,history,delta,rest,locked,options=None):
             if i%2==0:
                 code = badges[i//2]
                 bg = {'S':'#ff5b61','M':'#ffd148','H':'#f5f6ff','W':'#63b8ff'}.get(code,dim)
-                box(93,y+5,20,22,bg)
+                rounded(c,z,93,y+5,20,22,7,bg)
                 label(103,y+16,code,15,'#08131c')
             if value is None:
                 label(x+42,y+h/2,'—',21,dim)
                 continue
             color = thermal_color('tyres',value,opt)
-            box(x,y,84,h,color)
-            label(x+42,y+16,f'{value:.0f}°',22,text_on(color))
+            rounded(c,z,x,y,84,h,8,color)
+            label(x+42,y+16,f'{temperature(value):.0f}°',22,text_on(color))
             for j,mode in enumerate(modes):
                 row_y = y+38+18*j
                 box(x+3,row_y-8,78,17,'#0d1c29')
@@ -783,38 +999,136 @@ def draw(c,key,s,history,delta,rest,locked,options=None):
         target,state,c.hold_until = shift_light(sc,gear,opt,now,hold)
         c.last_gear = identity
         color = opt[state]
-        flash = state == 'change' and int(now*4)%2 == 0
+        flash = shift_flash(c,identity,'normal' if clear else state,opt,now)
+        alarm = flash and opt['full_flash']
+        if alarm:
+            rounded(c,z,0,0,width,height,11,color)
+            flash_ink = text_on(color)
+            dim=color=white=flash_ink
         rpm,limit = sc.get('rpm'),sc.get('limit')
         model = (sc.get('model') or s.get('car') or 'Carro não identificado').strip()
+        if opt['style'] in ('racing','leds','wings'):
+            arc=opt['style']=='racing'
+            limiter=opt['show_limiter'] and sc.get('speed_limiter')
+            top=24 if opt['show_model'] or limiter else 4
+            if opt['show_model']:
+                if not clear and not alarm: rounded(c,z,3,3,width-6,20,8,'#10151e')
+                label(104 if limiter else 136,13,model[:25 if limiter else 34],12,white)
+            if not locked:
+                label(12,13,preferences.ICONS[key],13,'#ffc556')
+            if limiter:
+                box(198,3,74,20,'#531522' if not alarm else opt['change'])
+                label(235,13,'LIMITADOR',11,white)
+            full=limit or target or 1
+            ratio=max(0,min(1,(rpm or 0)/full))
+            if opt['show_bar']:
+                if arc:
+                    # The last segment marks the shift target, even with a per-gear profile.
+                    full=target if target and 0<gear<(sc.get("max_gears") or 99) else full
+                    ratio=max(0,min(1,(rpm or 0)/full))
+                    lit=24 if ratio>=1 else min(23,math.ceil(23*ratio))
+                    cy=(top+height)/2
+                    def arc_point(side,f,extra=0):
+                        angle=(f-.5)*1.72
+                        return ((136+side*(39+(35+extra)*math.cos(angle)))*z,
+                                (cy-(60+extra)*math.sin(angle))*z)
+                    for side in (-1,1):
+                        for i in range(24):
+                            shade='#3b4354' if not alarm else '#9e1824'
+                            if i<lit:
+                                shade=white if alarm else ARC_COLORS[i]
+                            c.create_line(*arc_point(side,i/24),*arc_point(side,(i+.84)/24),
+                                          fill=shade,width=7*z)
+                        if opt['show_marker'] and 0<target<=full:
+                            c.create_line(*arc_point(side,target/full,-7),*arc_point(side,target/full,7),
+                                          fill=white,width=2*z)
+                else:
+                    strip=opt['style']=='leds'
+                    for i in range(20):
+                        pos=i if strip else min(i,19-i)*2
+                        on=pos<ratio*20
+                        shade='#394355'
+                        if on:
+                            shade=('#35d69e' if pos<12 else '#ffaf30' if pos<16 else '#ff4156')
+                            if state!='normal':shade=white if flash else color
+                        x=22+12*i
+                        if strip:
+                            c.create_oval((x-4)*z,(top+1)*z,(x+4)*z,(top+9)*z,fill=shade,outline='')
+                        else:
+                            box(x-5,top+1,10,10,shade)
+                    if opt['show_marker'] and 0<target<=full:
+                        frac=target/full
+                        for f in ([frac] if strip else [frac/2,1-frac/2]):
+                            x=(16+240*f)*z
+                            c.create_line(x,top*z,x,(top+12)*z,fill=white,width=2*z)
+                    top+=14
+            center=(top+height)/2
+            speed,number,current=opt['show_speed'],opt['show_gear'],opt['show_rpm']
+            if speed:
+                y=top+17 if number else center-(12 if current else 0)
+                size=(30 if arc else 26) if number else 40
+                unit=opt['show_unit']
+                label(119 if unit else 136,y,round(s['speed_kmh']/(1.609344 if mph else 1)),size)
+                if unit:
+                    label(162 if number else 169,y+4,'km/h',12,dim)
+            if number:
+                y=(top+32*speed+height-21*current)/2
+                label(136,y,{-1:'R',0:'N'}.get(gear,gear),(54 if arc else 44) if speed and current else 62,
+                      white if flash or state=='normal' else color)
+            if current:
+                y=height-13 if number else center+(21 if speed else 0)
+                label(136,y,f'{rpm:.0f} RPM' if rpm is not None else '— RPM',15 if number or speed else 20)
+            if opt['show_rpm_pct']:
+                label(34,center-12,'RPM',11,dim)
+                label(34,center+9,f'{100*rpm/limit:.1f}%' if limit and rpm is not None else '—',16,color)
+            if opt['show_target'] or opt['show_target_pct']:
+                y=center-(21 if opt['show_target'] and opt['show_target_pct'] else 11)
+                label(238,y,'TROCA',11,dim)
+                if opt['show_target']:
+                    y+=21
+                    label(238,y,target or '—',18,'#ffda56')
+                if opt['show_target_pct']:
+                    label(238,y+20,f'{100*target/limit:.1f}%' if limit and target else '—',13)
+            return
         if compact and len(model)>10:
             model = model.split()[0]
         chars = 10 if compact else 30
         if len(model)>chars:
             model = model[:chars-1]+'…'
         font_size = min(14,round((94 if compact else 270)/max(1,len(model))))
-        label(width/2,12,model,font_size,mint)
-        if not compact and sc.get('speed_limiter'):
-            label(width-29,27,'LIMITADOR',10,red)
-        c.create_oval(10*z,25*z,67*z,82*z,outline=color,width=(7 if flash else 4)*z,
-                      fill='#091623')
-        label(39,53,{-1:'R',0:'N'}.get(gear,gear),40)
-        rows = [field for field in GEAR_FIELDS[:3] if opt[field]]
+        if opt['show_model']:
+            label(width/2,12,model,font_size,mint)
+        if opt['show_limiter'] and sc.get('speed_limiter'):
+            label(38,24,'LIMITADOR',10,red)
+        if opt['show_gear']:
+            c.create_oval(10*z,25*z,67*z,82*z,outline=color,width=(7 if flash else 4)*z,fill='' if clear or alarm else '#091623')
+            label(39,53,{-1:'R',0:'N'}.get(gear,gear),40)
+        rows = gear_rows(opt)
+        cx=136 if opt['show_gear'] else width/2
         y = 53 - (sum(28 if field=='show_speed' else 19 for field in rows)/2)
         for field in rows:
             if field == 'show_speed':
-                label(119,y+14,round(s['speed_kmh']),29)
-                label(173,y+17,'km/h',12,dim)
+                label(cx-17 if opt['show_unit'] else cx,y+14,round(s['speed_kmh']/(1.609344 if mph else 1)),32)
+                if opt['show_unit']:
+                    label(cx+37,y+17,'km/h',12,dim)
                 y += 28
             elif field == 'show_rpm':
                 current = f'{rpm:.0f} RPM' if rpm is not None else '— RPM'
-                if limit and limit>0 and rpm is not None:
+                if not opt['show_rpm']:
+                    current=''
+                if opt['show_rpm_pct'] and limit and limit>0 and rpm is not None:
                     current += f' {100*rpm/limit:.1f}%'
-                label(136,y+10,current,13,color)
+                label(cx,y+10,current.strip() or '—',13,color)
                 y += 19
             else:
                 goal = f'{target}' if target else '—'
                 pct = round(100*target/limit,1) if limit and limit>0 else opt['percent']
-                label(136,y+10,f"Troca {pct:g}% · {goal}",12,white)
+                parts=[]
+                if opt['show_target_pct']:
+                    parts.append(f'{pct:g}%')
+                if opt['show_target']:
+                    parts.append(str(goal))
+                label(cx,y+10,'Troca '+' · '.join(parts),12,white)
                 y += 19
         if opt['show_bar']:
             length = width-24
@@ -822,7 +1136,7 @@ def draw(c,key,s,history,delta,rest,locked,options=None):
             full = limit or target
             if full and full>0:
                 box(12,89,length*max(0,min(1,(rpm or 0)/full)),5,color)
-                if 0 < target <= full:
+                if opt['show_marker'] and 0 < target <= full:
                     box(11+length*target/full,87,2,9,white)
     elif key=='engine':
         temps = [game['oil_temp_c'],game['water_temp_c']]
@@ -830,16 +1144,16 @@ def draw(c,key,s,history,delta,rest,locked,options=None):
         rates = stats.update(s,temps)
         for i,(name,field) in enumerate([('ÓLEO','oil'),('ÁGUA','water')]):
             value,y = temps[i],42+i*34
-            box(6,y-15,width-12,30,'#142637')
-            label(32,y,name,14,dim)
+            if not clear: rounded(c,z,5,y-15,width-10,30,7,'#242b39' if i==0 else '#202735')
+            label(32,y,('OIL','WATER')[i] if english else name,12,'#a7b1c2')
             if value is None:
                 label(101,y,'—',19,dim)
                 continue
             color = thermal_color(field,value,opt)
-            label(101,y,f'{value:.1f}°',20,color)
+            label(101,y,f'{temperature(value):.1f}°',20,color)
             for j,mode in enumerate(modes):
                 text,tint = temperature_trend(opt,stats,rates,i,mode)
-                label(194+88*j,y,text,14,tint)
+                label(194+88*j,y,text,13,tint)
     elif key=='pedals':
         for i,(name,v,color) in enumerate([('F',b,red),('A',t,mint)]):
             if opt['vertical']:
@@ -890,6 +1204,7 @@ def draw(c,key,s,history,delta,rest,locked,options=None):
             label(103,44 if height==68 else 56,'Sem referência',15,dim)
         else:
             seconds,kmh = delta
+            if mph: kmh /= 1.609344
             for mode,val,digits,unit,y,sign in [('speed',kmh,1,'km/h',43,1),('time',seconds,3,'s',77,-1)]:
                 if opt['display'] not in ('both',mode):
                     continue
@@ -900,11 +1215,13 @@ def draw(c,key,s,history,delta,rest,locked,options=None):
                 label(103,y,f'{value:+.{digits}f} {unit}',24,color)
     elif key=='lift':
         coast = t<.03 and b<.03 and s['speed_kmh']>5
+        base=(height-42)/2 if clear or opt.get('minimal') else 29
+        y=base+31 if clear or opt.get('minimal') else 72
         for i in range(10):
-            box(9+19*i,32,15,17,mint if coast else '#243b50')
-        label(103,72,'ROLANDO' if coast else 'FREIO' if b>.03 else 'ACELERANDO' if t>.03 else 'PARADO')
-        label(22,73,'TC' if s['tc_active'] else '',12,mint)
-        label(185,73,'ABS' if s['abs_active'] else '',12,red)
+            box(9+19*i,base+2,15,13,mint if coast else '#4a6078')
+        label(103,y,'ROLANDO' if coast else 'FREIO' if b>.03 else 'ACELERANDO' if t>.03 else 'PARADO')
+        label(22,y,'TC' if s['tc_active'] else '',12,mint)
+        label(185,y,'ABS' if s['abs_active'] else '',12,red)
     elif key=='damage':
         wear = rest.get(key,{}).get('wearables',{})
         aero = wear.get('body',{}).get('aero',-1)
@@ -936,11 +1253,11 @@ def draw_trace(c,z,width,height,opt,history):
     keys = opt['channels']
     left, right, top, bottom = 53,width-10,23,height-10
     span = right-left
-    c.create_text((left+right)*z/2,12*z,text=f'Histórico · {seconds} s',fill='#abc5d8',
+    overlay_text(c,clear_background("trace",opt),(left+right)*z/2,12*z,text=preferences.ICONS["trace"] if DISPLAY.get("icons")=="only" else "📈 "+("History" if DISPLAY.get("lang")=="en" else "Histórico")+f" · {seconds} s",fill='#abc5d8',
                   font=('Consolas',-round(13*z),'bold'))
     for i,key in enumerate(keys):
         idx = CHANNELS.index(key)
-        c.create_text(27*z,(14+i*15)*z,text=TRACE_LABELS[idx],fill=TRACE_COLORS[idx],
+        overlay_text(c,clear_background("trace",opt),27*z,(14+i*15)*z,text=DISPLAY.get("speed","km/h") if idx==9 else TRACE_LABELS[idx],fill=TRACE_COLORS[idx],
                       font=('Consolas',-round(12*z),'bold'))
     for i in range(5):
         y = top+(bottom-top)*i/4
@@ -1024,21 +1341,26 @@ def draw_tyres(c,z,s,opt,temps,badges,stats,rates,wear,label,box):
     for i,w in enumerate(s['wheels'].values()):
         right = i%2
         x,y = 6+236*right,6+105*(i//2)
-        box(x,y,232,101,'#132537')
+        if opt.get('background',True): rounded(c,z,x,y,232,101,10,'#252d3d','#323c4e')
         tread = x+154 if right else x+4
         info = x+5 if right else x+83
         for part,val in enumerate(w['surface_c']):
             valid = val is not None and val>-270
             color = thermal_color('tyres',val,opt) if valid else '#263b4e'
             px = tread+part*25
-            box(px,y+5,24,91,color)
-            for offset in (16,72):
+            # Round the outer shoulders and keep all three contact zones contiguous.
+            rounded(c,z,px,y+5,24,91,10 if part!=1 else 2,color)
+            if part!=1:
+                box(px+(12 if part==0 else 0),y+5,12,91,color)
+            for offset in (28,38,62,72):
+                box(px,y+offset,24,1,'#354666')
+            for offset in (16,79):
                 box(px,y+offset,24,2,'#16283c')
-            label(px+12,y+50,f'{val:.0f}' if valid else '—',12,text_on(color))
+            label(px+12,y+50,f'{temperature(val):.0f}' if valid else '—',12,text_on(color))
         code = badges[i//2]
-        box(info,y+6,18,20,{'S':'#ff6666','M':'#ffdb55','H':white,'W':'#66bcff'}.get(code,muted))
+        rounded(c,z,info,y+6,18,20,8,{'S':'#ff6666','M':'#ffdb55','H':white,'W':'#66bcff'}.get(code,muted))
         label(info+9,y+16,code,14,'#081523')
-        label(info+33,y+16,('DE','DD','TE','TD')[i],13,muted)
+        label(info+33,y+16,('FL','FR','RL','RR')[i],12,muted)
         pressure = w['pressure_kpa']
         label(info+79,y+16,f'{pressure:.0f}' if pressure and pressure>0 else '—',21,white)
         label(info+123,y+18,'kPa',12,muted)
@@ -1047,7 +1369,7 @@ def draw_tyres(c,z,s,opt,temps,badges,stats,rates,wear,label,box):
         avg = sum(inner)/3 if len(inner)==3 else None
         for dx,name,val in [(0,'CARC.',temps[i]),(74,'INT.',avg)]:
             label(info+dx+16,y+43,name,11,muted)
-            label(info+dx+52,y+43,f'{val:.0f}°' if val is not None else '—',14,white)
+            label(info+dx+52,y+43,f'{temperature(val):.0f}°' if val is not None else '—',14,white)
         for j,mode in enumerate(modes):
             text,tint = temperature_trend(opt,stats,rates,i,mode)
             pos = info+36+j*71 if len(modes)==2 else info+71
@@ -1136,7 +1458,7 @@ def draw_weather(c,z,game,data,opt,label,box):
             label(x,y+11,when,12,'#62dfc4' if not seconds else '#aec4d7')
             sky_icon(c,z,x,y+37,sky)
             if opt['air']:
-                label(x,y+65,f'{temp:.0f}°' if temp is not None else '—',17)
+                label(x,y+65,f'{temperature(temp):.0f}°' if temp is not None else '—',17)
             if opt['rain']:
                 intensity = game.get('rain_intensity')
                 status = '—' if intensity is None else ('Chuva' if intensity>0 else 'Sem chuva')
@@ -1147,7 +1469,7 @@ def draw_weather(c,z,game,data,opt,label,box):
     track,wet = game.get('track_temp_c'),game.get('track_wetness')
     both = opt['track'] and opt['wet']
     if opt['track']:
-        label(71 if both else 150,y+14,f'Pista {track:.1f} °C' if track is not None else 'Pista —',15)
+        label(71 if both else 150,y+14,f'Pista {temperature(track):.1f} °C' if track is not None else 'Pista —',15)
     if opt['wet']:
         label(220 if both else 150,y+14,f'Umidade {wet:.0%}' if wet is not None else 'Umidade —',14,'#91c8ee')
     if opt['track'] or opt['wet']:
@@ -1158,3 +1480,85 @@ def draw_weather(c,z,game,data,opt,label,box):
         label(87,y+13,'Aderência · '+grip,13,'#a9c9de')
         for i in range(5):
             box(171+i*24,y+8,20,9,'#43dcb7' if level in range(5) and i<=level else '#284254')
+
+class PanelReadout:
+    """Capture the label values without opening a window or drawing pixels."""
+    def __init__(self, width):
+        self.width = width
+        self.labels = []
+
+    def __getitem__(self, key):
+        return self.width
+
+    def create_text(self, x, y, **kwargs):
+        self.labels.append(str(kwargs["text"]))
+
+    def delete(self, *args):
+        self.labels.clear()
+
+    def skip(self, *args, **kwargs):
+        pass
+
+    create_polygon = create_line = create_rectangle = create_oval = skip
+
+
+class OverlayCapture:
+    def __init__(self, db):
+        self.db = db
+        self.views = {}
+        self.reference = Reference(db)
+        self.strategy = Strategy()
+        self.coach = None
+        self.rest = None
+        self.last = -math.inf
+
+    def configure(self, panels):
+        try:
+            self.config = normalize(load(self.db.parent/"overlays.json"))
+        except (TypeError,ValueError):
+            self.config = normalize({})
+        self.display = preferences.settings(self.db.parent)
+        self.panels = panels
+        needed = set(panels) & {"weather","fuel","wheel","damage"}
+        if needed and self.rest is None:
+            self.rest = Rest()
+        if self.rest:
+            self.rest.enabled = needed
+        if set(panels) & {"corner","live"} and self.coach is None:
+            self.coach = coach_live.Live(self.db)
+        self.views = {k:v for k,v in self.views.items() if k in panels}
+
+    def close(self):
+        if self.rest:
+            self.rest.closed = True
+        if self.coach:
+            self.coach.worker.shutdown(wait=False,cancel_futures=True)
+            self.coach.audio.shutdown(wait=False,cancel_futures=True)
+
+    def read(self, s, connection):
+        stamp = s["elapsed"]
+        if 0 <= stamp-self.last < .099999:
+            return None
+        self.last = stamp
+        if self.coach and ("corner" in self.panels or "live" in self.panels):
+            self.coach.update(s,time.monotonic(),False)
+        rest = self.rest.values.copy() if self.rest else {}
+        result = {}
+        for key in self.panels:
+            opt = self.config[key]
+            if key not in self.views:
+                self.views[key] = PanelReadout(panel_size(key,opt)[0])
+            view = self.views[key]
+            view.display,view.coach = self.display,self.coach
+            view.connection = connection.values
+            delta = self.reference.update(s,opt["scope"]) if key=="delta" else None
+            if key=="fuel":
+                view.strategy = self.strategy
+                self.strategy.observe(s)
+                view.plan = self.strategy.calculate(s,rest.get(key),opt)
+            try:
+                draw(view,key,s,[],delta,rest,True,opt)
+                result[key] = list(view.labels)
+            except (ValueError,TypeError,KeyError,AttributeError,OverflowError,IndexError):
+                result[key] = None
+        return result

@@ -1,1 +1,1 @@
-Copie sua pasta data/ do projeto antigo para esta pasta. Nunca substitua seu banco sem backup.
+O Wolf cria o banco local automaticamente. Faça backup antes de mover dados existentes.
