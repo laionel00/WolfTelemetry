@@ -1,4 +1,8 @@
 import math
+import ctypes
+import json
+from types import SimpleNamespace
+from unittest.mock import patch
 import sqlite3
 import tempfile
 import unittest
@@ -12,6 +16,47 @@ from pyLMUSharedMemory.lmu_data import LMUVehicleTelemetry, LMUVehicleScoring, L
 
 
 class Tests(unittest.TestCase):
+    def test_basic_telemetry_skips_dynamic_channels(self):
+        from pyLMUSharedMemory import lmu_data
+        layout = lmu_data.LMULayout()
+        layout.data.telemetry.activeVehicles = 1
+        layout.data.scoring.scoringInfo.mNumVehicles = 1
+        layout.data.scoring.vehScoringInfo[0].mIsPlayer = True
+        car = layout.data.telemetry.telemInfo[0]
+        car.mFrontRideHeight = .05
+        car.mWheels[0].mTireLoad = 1200
+        reader = wolf.LiveReader.__new__(wolf.LiveReader)
+        reader.d = lmu_data
+        reader.map = SimpleNamespace(address=ctypes.addressof(layout))
+        with patch('wolf.coach.wheels',side_effect=AssertionError), patch('wolf.dynamics.frame',side_effect=AssertionError):
+            for hud in (False,['gear']):
+                sample = reader.read(hud=hud)
+                self.assertIsNone(sample['frame'])
+                self.assertAlmostEqual(sample['game']['front_ride_height_m'],.05)
+                self.assertNotIn('yaw',sample['game']['scoring'])
+                self.assertFalse({'g_lateral','g_vertical','downforce_n','tyre_load_n'} & sample['game'].keys())
+                self.assertFalse({'applied','slip','suspension_deflection_m','ride_height_m'} & sample['wheels']['FL'].keys())
+        sample = reader.read(dynamic=True)
+        self.assertIsNotNone(sample['frame'])
+        self.assertEqual(sample['game']['tyre_load_n'],1200)
+        self.assertIn('slip',sample['wheels']['FL'])
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp)/'test.db'
+            rec = wolf.Recorder(db)
+            rec.panels = ['analyzer']
+            rec.capture(reader.read(hud=rec.panels))
+            rec.close()
+            con=dashboard.connect(db)
+            try:
+                row=con.execute('select * from samples').fetchone()
+                self.assertNotIn('yaw',json.loads(row['game_json'])['scoring'])
+                self.assertNotIn('applied',json.loads(row['wheels_json'])['FL'])
+                self.assertEqual(dynamics.query(con,{'sessions':['1']}),[])
+                self.assertEqual(dynamics.query(con,{'id':['1'],'list':['1']}),[])
+                self.assertEqual(dynamics.query(con,{'id':['1'],'lap':['1']})['rows'],[])
+            finally:
+                con.close()
+
     def test_dynamic_mode(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp)/'test.db'
@@ -70,9 +115,41 @@ class Tests(unittest.TestCase):
                 self.assertEqual([x[0] for x in rows],[i/100 for i in range(3000)])
                 self.assertEqual(con.execute('pragma integrity_check').fetchone()[0],'ok')
                 self.assertEqual(con.execute('select count(*) from samples').fetchone()[0],150)
-                self.assertEqual(len(dynamics.legacy(con.execute('select * from samples').fetchone())),len(dynamics.KEYS))
+                self.assertEqual([s['id'] for s in dynamics.query(con,{'sessions':['1']})],[1])
+                self.assertEqual([r['lap'] for r in dynamics.query(con,{'id':['1'],'list':['1']})],[1])
             finally:
                 con.close()
+
+    def test_disabled_panel_is_idle(self):
+        script = Path('dynamics.html').read_text(encoding='utf8').split('<script>')[1].split('</script>')[0]
+        env = """
+const assert=require('assert'),elements={},routes=[]
+global.location={search:'?id=1'}
+global.localStorage={}
+global.ResizeObserver=class{observe(){}}
+class Elem{
+ constructor(){this.nextElementSibling={};this.style={}}
+ closest(){return {}} append(){} replaceChildren(){}
+}
+global.document={getElementById:id=>elements[id]??=new Elem,createElement:()=>new Elem}
+global.fetch=async url=>{
+ routes.push(url)
+ return {ok:true,json:async()=>url.includes('mode')?{enabled:false}:url.includes('live')?{rows:[],disabled:true}:[]}
+}
+global.setTimeout=()=>{throw Error('No polling while disabled')}
+"""
+        checks = """
+;(async()=>{
+ await init()
+ assert.deepEqual(routes,['/api/dynamics/mode'])
+ assert($('openHud').disabled)
+ await updateHud()
+ await $('refresh').onclick()
+ assert($('pick').hidden)
+ assert.deepEqual(routes,['/api/dynamics/mode','/api/dynamics?live=1','/api/dynamics?sessions=1'])
+})()
+"""
+        subprocess.run(['node'],input=(env+script.split('if(live){')[0]+checks).encode(),check=True)
 
     def test_js(self):
         script = Path('dynamics.html').read_text(encoding='utf8').split('<script>')[1].split('</script>')[0]

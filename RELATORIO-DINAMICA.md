@@ -1,13 +1,17 @@
 # Wolf Telemetry • Dinâmica Veicular
 
 ## Uso
+**Para PCs mais fracos, deixe a captura dinâmica desligada.** Ativar a coleta de até 100 Hz aumenta o uso de CPU e disco e pode reduzir o FPS. O histórico básico mantém controles, tempos, temperaturas, combustível e alturas dianteira e traseira. Novas amostras básicas deixam de incluir acelerações G, yaw, forças aerodinâmicas, cargas, pressão de freio por roda e deflexão de suspensão.
+
+Desligar interrompe a gravação de dinâmica e fecha o overlay desta tela no aplicativo desktop. As voltas capturadas anteriormente continuam disponíveis para consulta. Os demais overlays e a gravação de seus canais têm controles independentes e podem consumir recursos adicionais. Para reduzir o consumo, desative também os painéis e gravações que não utiliza.
+
 Abra Dinâmica Veicular na barra lateral. O controle Captura dinâmica vem desligado. A preferência é mantida ao reiniciar, por banco, no marcador .dynamics-on. O gravador aplica a mudança durante a execução. A coleta convencional permanece disponível. Passe o ponteiro sobre um gráfico para ler os valores locais da volta atual e da referência na mesma distância. A abertura prioriza a volta cronometrada mais recente diferente da melhor. Selecione a sessão, a volta e a referência. A estrela indica o menor tempo válido disponível em lap_times. A outra sessão deve ter pista e carro com nomes iguais. Clique no traçado para escolher a frenagem mais próxima ou arraste horizontalmente em um gráfico. A linha tracejada indica a referência. O tempo do trecho usa os pontos mais próximos dos limites, com tolerância de 15 m. Δ positivo significa perda na volta atual. A distância do scoring pode repetir entre atualizações.
 
 Em Plataforma experimental e overlay, informe o entre-eixos em mm para habilitar o rake. Ajuste os limites e abra a janela. A referência do overlay usa a seleção do painel quando a sessão coincide com a gravação. Configurações usam armazenamento do navegador local e podem se perder quando muda a porta do servidor desktop. Alt+F4 fecha a janela em foco.
 
 ## Mudanças
 - wolf.py mantém o gravador principal em 5 Hz por padrão e a lógica de tempos de volta. Consulta processo e REST em segundo plano. Captura dinâmica com mElapsedTime em segundos, intervalo mínimo próximo de 10 ms, sem repetir timestamps iguais consecutivos. A taxa mostrada usa (N−1)/duração. Não há garantia de 100 Hz.
-- dynamics.py define a ordem dos canais, tabela dynamics e índice por sessão, volta e lote. JSON compacto comprimido com zlib em lotes de cerca de 0,1 s. Não reescreve amostras antigas. O painel usa o histórico convencional quando a volta não tem lotes.
+- dynamics.py define a ordem dos canais, tabela dynamics e índice por sessão, volta e lote. JSON compacto comprimido com zlib em lotes de cerca de 0,1 s. Não reescreve amostras antigas. O painel lista apenas sessões e voltas com lotes de captura dinâmica.
 - dashboard.py acrescenta as rotas /dynamics e /api/dynamics, inclui lotes na fusão e exclusão de sessões e fecha conexões de leitura. dashboard.html acrescenta navegação e opções manuais. desktop_app.py abre o overlay pywebview transparente e sempre no topo. BUILD_WINDOWS.bat e WolfTelemetry.spec local incluem o HTML na distribuição.
 - dynamics.html oferece gráficos por canal, mapa, comparação, análise de eventos calculada ao ler os lotes, laboratório e lição interativa. O laboratório mostra os valores SVM vinculados à sessão e os últimos registros por componente até a volta. O sistema de importação e registro continua no Histórico. Considere combustível, fração média dos pneus, temperatura, umidade e velocidade. Não há inferência causal.
 - test_dynamics.py usa unittest e Node para verificar cálculos, captura e persistência.

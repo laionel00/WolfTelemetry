@@ -347,7 +347,7 @@ def render(c,key,s,label,box,z,options=None):
     end=d+live.opt['ahead']
     def px(m):
         return 79+393*(m-start)/(end-start)
-    box(px(d),85,1,277,AMBER)
+    box(px(d),85,2,277,'#ff902f')
     ref=[live.lap.at(start+(end-start)*i/120) for i in range(121)]
     actual=[a for a in live.history if start<=a['d']<=d]
     for i,(name,ch,lo,hi,color) in enumerate([
@@ -356,8 +356,8 @@ def render(c,key,s,label,box,z,options=None):
         ('G lat','lat',-4,4,'#4eacff'),('Yaw','yaw',-90,90,AMBER),('ABS','abs',0,1,RED),('TC','tc',0,1,GREEN)]):
         y=84+28*i
         label(38,y+11,name,12,color)
-        box(79,y+24,393,1,'#253c50')
-        for rows,stroke,dash in ((actual,color,None),(ref,WHITE,(4,4))):
+        box(79,y+24,393,1,'#343b46')
+        for rows,stroke,dash in ((ref,'#bfcad9',(4,4)),(actual,color,None)):
             pts=[]
             for a in rows:
                 v=a[ch]

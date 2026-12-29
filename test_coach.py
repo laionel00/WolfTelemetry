@@ -13,6 +13,26 @@ import wolf
 
 
 class HistoryTests(unittest.TestCase):
+    def test_discard_finished_without_valid_laps(self):
+        from contextlib import closing
+        with tempfile.TemporaryDirectory() as folder:
+            db=Path(folder)/'history.db'
+            dashboard.ensure_db(db)
+            with closing(sqlite3.connect(db)) as c, c:
+                for sid in range(1,7):
+                    c.execute("""INSERT INTO sessions(id,started_at,ended_at,source,session_type)
+                        VALUES(?,datetime('now','-1 hour'),datetime('now','-20 minutes'),'LMU',?)""",(sid,sid*2))
+                c.execute("UPDATE sessions SET ended_at=NULL WHERE id=5")
+                c.execute("UPDATE sessions SET ended_at=datetime('now') WHERE id=6")
+                c.executemany("INSERT INTO lap_times(session_id,lap,valid,lap_time,captured_at) VALUES(?,1,?,?,CURRENT_TIMESTAMP)",
+                              [(2,0,90),(3,1,0),(4,1,89)])
+                c.execute("INSERT INTO session_flags VALUES(1,1)")
+            self.assertEqual({r['id'] for r in dashboard.sql_sessions(db)},{4,5})
+            dashboard.ensure_db(db)
+            with closing(sqlite3.connect(db)) as c:
+                self.assertEqual({r[0] for r in c.execute('select id from sessions')},{4,5,6})
+                self.assertEqual(c.execute('select count(*) from session_flags').fetchone()[0],0)
+
     def test_record_modes(self):
         from contextlib import closing
         for mode in ('best_laps','best_sessions'):

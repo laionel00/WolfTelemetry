@@ -1,4 +1,4 @@
-#define WolfVersion "3.0"
+#define WolfVersion "4.3"
 #ifndef WolfBinary
 #define WolfBinary "dist\WolfTelemetry.exe"
 #endif

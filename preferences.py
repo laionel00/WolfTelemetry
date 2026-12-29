@@ -17,6 +17,35 @@ EN = dict(zip(ICONS, ("Brakes", "Damage", "Engine", "Gear", "Lift & coast",
 LOCK = threading.Lock()
 
 
+def cg_profiles(folder, update=None):
+    """Per-model calibration, independent of the local server port."""
+    path = folder / 'cg_profiles.json'
+    with LOCK:
+        try:
+            profiles = json.loads(path.read_text(encoding='utf8'))
+        except FileNotFoundError:
+            profiles = {}
+        if not isinstance(profiles, dict):
+            raise ValueError('Perfis inválidos')
+        if update is not None:
+            model, values = update['model'], update['values']
+            if not isinstance(model, str) or not 0 < len(model.strip()) <= 180:
+                raise ValueError('Modelo inválido')
+            fields = {'mass','front','base','radius','lift','raised','known','frontRef','rearRef','tilt'}
+            if not isinstance(values, dict) or not values.keys() <= fields or any(
+                type(v) not in (int, float) or not 0 <= v <= 100000 for v in values.values()
+            ):
+                raise ValueError('Calibração inválida')
+            if values:
+                profiles[model] = values
+            else:
+                profiles.pop(model, None)
+            temp = path.with_suffix('.tmp')
+            temp.write_text(json.dumps(profiles, allow_nan=False), encoding='utf8')
+            temp.replace(path)
+        return profiles
+
+
 def settings(folder, update=None):
     path = folder / "display.json"
     with LOCK:
@@ -99,6 +128,7 @@ class SessionPing:
     def __init__(self):
         self.protected = False
         self.path = None
+        self.process = None
         self.offset = 0
         self.server = self.last = self.file_id = None
 
@@ -107,6 +137,7 @@ class SessionPing:
             stat = path.stat()
             identity = path,stat.st_ino,stat.st_ctime_ns
             if self.file_id != identity or stat.st_size < self.offset:
+                self.protected = False
                 self.file_id = identity
                 self.offset = 0
                 self.last = self.server = None
@@ -149,11 +180,30 @@ class SessionPing:
         import psutil
         if not server:
             return None,None
-        if not self.path or not self.path.exists():
-            for proc in psutil.process_iter(['name','exe']):
-                if (proc.info['name'] or '').lower()=='le mans ultimate.exe' and proc.info['exe']:
-                    self.path = Path(proc.info['exe']).parent/'UserData'/'Log'/'trace.txt'
-                    break
+        if self.process is None or not self.process.is_running():
+            self.process = next((p for p in psutil.process_iter(['name'])
+                                 if (p.info['name'] or '').lower() == 'le mans ultimate.exe'), None)
+            self.path = None
+        if self.process is None:
+            return None,None
+        try:
+            folder = Path(self.process.exe()).parent/'UserData'/'Log'
+            started = self.process.create_time()
+        except psutil.Error:
+            self.process = None
+            return None,None
+        # LMU can rotate timestamped traces while an old trace.txt remains.
+        latest = 0
+        self.path = None
+        for path in folder.glob('trace*.txt'):
+            if not re.fullmatch(r'trace(?:_[0-9_-]+)?\.txt',path.name,re.I):
+                continue
+            try:
+                modified = path.stat().st_mtime_ns
+            except FileNotFoundError:
+                continue
+            if modified >= started*1e9 and modified > latest:
+                latest,self.path = modified,path
         if not self.path:
             return None,None
         address,port=server

@@ -74,23 +74,6 @@ def flush(con, sid, lap, rows):
     rows.clear()
 
 
-def legacy(r):
-    g = json.loads(r['game_json'] or '{}') or {}
-    pos = g.get('position_m') or {}
-    def scale(x, k):
-        return None if x is None else x*k
-    fields = dict(t=r['elapsed'], d=(g.get('scoring') or {}).get('lap_distance_m'),
-                  gear=r['gear'], pit=(g.get('scoring') or {}).get('in_pits'), v=r['speed_kmh'], gas=scale(r['throttle'],100), brake=scale(r['brake'],100),
-                  abs=r['abs_active'], x=pos.get('x'), z=pos.get('z'), fuel=r['fuel_l'],
-                  front=scale(g.get('front_ride_height_m'),1000), rear=scale(g.get('rear_ride_height_m'),1000),
-                  gx=g.get('g_lateral'), gy=g.get('g_longitudinal'), gz=g.get('g_vertical'),
-                  df=g.get('front_downforce_n'), dr=g.get('rear_downforce_n'),
-                  temp=g.get('track_temp_c'), wet=g.get('track_wetness'))
-    for name, wheel in json.loads(r['wheels_json'] or '{}').items():
-        fields['h'+name.lower()] = scale(wheel.get('ride_height_m'),1000)
-    return [fields.get(k) for k in KEYS]
-
-
 def restore_steering(con, sid, lap, rows):
     # Older dynamic frames omitted raw steering. Match only close conventional samples.
     snap = con.execute("""SELECT settings_json FROM setup_snapshots
@@ -116,6 +99,9 @@ def restore_steering(con, sid, lap, rows):
 
 def query(con, q):
     sid, lap = (int(q.get(k,['0'])[0]) for k in ('id','lap'))
+    if 'sessions' in q:
+        return [dict(r) for r in con.execute("""SELECT id,track,car,started_at FROM sessions
+            WHERE EXISTS (SELECT 1 FROM dynamics WHERE session_id=sessions.id) ORDER BY id DESC""")]
     if 'live' in q:
         last = con.execute('SELECT * FROM dynamics ORDER BY id DESC LIMIT 1').fetchone()
         if not last or time.time()-last['captured'] > 1.2:
@@ -125,13 +111,12 @@ def query(con, q):
     elif 'list' in q:
         return [dict(r) for r in con.execute("""SELECT s.lap, count(*) AS samples, max(s.speed_kmh) AS vmax,
           CASE WHEN l.valid=1 THEN l.lap_time END AS seconds FROM samples s LEFT JOIN lap_times l
-          ON l.session_id=s.session_id AND s.lap=l.lap WHERE s.session_id=? GROUP BY s.lap ORDER BY s.lap DESC""",(sid,))]
+          ON l.session_id=s.session_id AND s.lap=l.lap WHERE s.session_id=?
+          AND s.lap IN (SELECT lap FROM dynamics WHERE session_id=?)
+          GROUP BY s.lap ORDER BY s.lap DESC""",(sid,sid))]
     else:
         batches = con.execute('SELECT frames FROM dynamics WHERE session_id=? AND lap=? ORDER BY id',(sid,lap))
     rows = [row for b in batches for row in json.loads(zlib.decompress(b[0]))]
-    old = not rows
-    if old:
-        rows = [legacy(r) for r in con.execute('SELECT * FROM samples WHERE session_id=? AND lap=? ORDER BY id',(sid,lap))]
     if 'live' not in q and rows and all(r[KEYS.index('steer')] is None for r in rows):
         restore_steering(con, sid, lap, rows)
-    return dict(keys=KEYS, rows=rows, old=old, sid=sid, lap=lap)
+    return dict(keys=KEYS, rows=rows, old=False, sid=sid, lap=lap)

@@ -3,7 +3,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import overlays
 import preferences
@@ -15,6 +15,16 @@ class PreferencesTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name)
+
+    def test_cg_model_profiles(self):
+        self.assertEqual(preferences.cg_profiles(self.folder), {})
+        for model in ('A', 'B'):
+            preferences.cg_profiles(self.folder, dict(model=model, values={'mass':1200,'front':510}))
+        for invalid in (-1, float('nan'), True, 'bad'):
+            with self.assertRaises(ValueError):
+                preferences.cg_profiles(self.folder, dict(model='A', values={'mass':invalid}))
+        preferences.cg_profiles(self.folder, dict(model='A', values={}))
+        self.assertEqual(preferences.cg_profiles(self.folder), {'B':{'mass':1200,'front':510}})
 
     def test_first_open_and_partial_update(self):
         self.assertEqual(preferences.settings(self.folder), {})
@@ -52,6 +62,26 @@ class PreferencesTests(unittest.TestCase):
         self.assertEqual(data["values"]["water_temp_c"],100)
         self.assertIn("212.0°",data["labels"]["engine"])
         self.assertIn("100",data["labels"]["gear"])
+
+    def test_active_ping_log(self):
+        folder = self.folder/'UserData'/'Log'
+        folder.mkdir(parents=True)
+        old = folder/'trace.txt'
+        old.write_bytes(b'NetCommClien 1: [NETLOG] Joining 1.2.3.4:1234\n'
+                        b'NetCommClien 1: [NETLOG] sync et=80.0 ping: 0.1000)\n')
+        proc = Mock(info={'name':'Le Mans Ultimate.exe'})
+        proc.exe.return_value = str(self.folder/'Le Mans Ultimate.exe')
+        proc.create_time.return_value = old.stat().st_mtime - 1
+        reader = preferences.SessionPing()
+        with patch('psutil.process_iter',return_value=[proc]):
+            self.assertEqual(reader.read((0x01020304,1234),81),(100,1))
+            proc.create_time.return_value = old.stat().st_mtime + 1
+            self.assertEqual(reader.read((0x01020304,1234),81),(None,None))
+            current = folder/'trace_2026_12_21_16_28_37-15.txt'
+            current.write_bytes(old.read_bytes().replace(b'0.1000',b'0.1744'))
+            import os
+            os.utime(current,(old.stat().st_mtime+2,)*2)
+            self.assertEqual(reader.read((0x01020304,1234),81),(174,1))
 
     def test_session_ping(self):
         log=self.folder/'trace.txt'

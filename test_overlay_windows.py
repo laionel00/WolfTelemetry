@@ -75,19 +75,29 @@ def check(folder, dragging):
     assert passed == [True, True, True], passed
 
 
-def check_fuel(folder, locked):
+def check_fuel(folder, locked, early=False):
     settings = overlays.normalize({'locked':locked,'fuel':dict(on=True,low_tank=True,
-        tank_at=1,last=True,safety=.25,alpha=25)})
+        early=early,tank_at=1,last=True,safety=.25,alpha=25)})
     pipe = Mock()
     pipe.poll.side_effect = iter([True]+[False]*300)
     pipe.recv.return_value = settings,False
     sample = wolf.mock(1)
     sample.update(fuel_l=11.4)
+    if early:
+        sample['game'].update(track_length_m=4000)
+        sample['game']['scoring'].update(vehicle_class='LMP2',position=1,capacity=100,
+            completed_laps=0,max_laps=10,lap_distance_m=3000)
     raw={'fuel':{'expectedUsage':{'fuelConsumption':7.6}}}
     root=tk.Tk()
     states=[]
+    notices=[]
     def observe(next_fuel):
+        canvas=root.winfo_children()[0].winfo_children()[0]
+        notices.append(hasattr(canvas,'notice') and canvas.notice.master.state()=='normal')
         states.append(root.winfo_children()[0].state())
+        if early and len(states)==2:
+            sample['lap']+=1
+            sample['game']['scoring']['completed_laps']+=1
         sample['fuel_l']=next_fuel
         sample['elapsed']+=.1
     def finish():
@@ -95,12 +105,23 @@ def check_fuel(folder, locked):
         for timer in root.tk.call('after','info'):
             root.after_cancel(timer)
         root.destroy()
-    for delay,value in [(180,7.6),(340,6),(500,11.4)]:
+    if early:
+        sample['fuel_l']=20
+    for delay,value in zip((180,340,500), (19,18,17) if early else (7.6,6,11.4)):
         root.after(delay,observe,value)
     root.after(660,finish)
-    with patch.object(overlays,'Rest',return_value=Mock(values=raw)), patch.object(tk,'Tk',return_value=root), patch('psutil.process_iter',return_value=[Mock(info={'name':'Le Mans Ultimate'})]), patch.object(wolf,'LiveReader') as reader:
+    strategy=overlays.Strategy()
+    if early:
+        strategy.observe(sample)
+        strategy.laps.extend([(7.6,None,100)]*5)
+    with patch.object(overlays,'Strategy',return_value=strategy), patch.object(overlays,'Rest',return_value=Mock(values=raw)), patch.object(tk,'Tk',return_value=root), patch('psutil.process_iter',return_value=[Mock(info={'name':'Le Mans Ultimate'})]), patch.object(wolf,'LiveReader') as reader:
         reader.return_value.read.return_value = sample
         overlays.run(pipe,folder)
+    if early:
+        assert notices==[True,True,False,False],notices
+        assert states==['normal','normal','withdrawn','withdrawn'],states
+        return
+    assert notices==[False,False,True,False],notices
     print('fuel',locked,states)
     assert states==['withdrawn','normal','normal','withdrawn'],states
 
@@ -168,3 +189,4 @@ if __name__ == '__main__':
 
         check_fuel(Path(tmp),False)
         check_fuel(Path(tmp),True)
+        check_fuel(Path(tmp),True,early=True)

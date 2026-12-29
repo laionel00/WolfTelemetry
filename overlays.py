@@ -122,6 +122,7 @@ def thermal_options(data,key):
     hidden = not raw.get('rates',True) and not raw.get('lap_delta',False)
     values['trend'] = mode if mode in ('both','lap','second','off') else ('off' if hidden else 'both')
     if tyres:
+        values['show_wear_percent'] = bool(raw.get('show_wear_percent',True))
         values['advanced'] = bool(raw.get('advanced',False))
     values['stable'] = max(0,min(5,float(raw.get('stable',.2))))
     return values
@@ -274,7 +275,13 @@ def clear_background(key,opt):
     return not opt.get("background",True)
 
 
+DAMAGE_FIELDS = dict(aero='Aero', body='Lataria', suspension='Suspensão', tyres='Pneus')
+
+
 def panel_size(key, opt):
+    if key=='damage':
+        count=sum(opt.get('show_'+k,True) for k in DAMAGE_FIELDS)
+        return (352,194) if opt.get('advanced') else (240, max(76,32+27*count))
     if key=='radar': return 236,240
     if key=="network":
         return 224+sum(width for _,_,width in network_columns(opt)),24
@@ -293,13 +300,13 @@ def panel_size(key, opt):
     if key=='tyres' and opt.get('advanced'):
         return 480,218
     if key=='tyres':
-        return 206,100+36*len(trend_modes(opt))
+        return 206,132+36*len(trend_modes(opt))
     if key=='engine':
         return 156+88*len(trend_modes(opt)),100
     if key=='brakes':
         return 206,134 if opt['stats'] else 100
     if key == 'trace':
-        return opt['width'], max(125,12+15*len(opt['channels']))
+        return opt['width'], max(125,12+15*len(opt['channels'])) + wheel_band(opt)
     if key == 'pedals':
         return (opt['width'],100) if not opt['vertical'] else (opt['width'],160)
     if key == 'wheel' and not opt['degrees']:
@@ -323,6 +330,10 @@ def normalize(data):
                            size=max(60,min(180,int(item.get('size',100)))),
                            alpha=max(25,min(100,int(item.get('alpha',92)))))
     result['radar'].update(radar.options(data.get('radar')))
+    damage=data.get('damage') if isinstance(data.get('damage'),dict) else {}
+    result['damage'].update(advanced=bool(damage.get('advanced')))
+    for field in DAMAGE_FIELDS:
+        result['damage']['show_'+field]=bool(damage.get('show_'+field,True))
     network=data.get('network')
     result['network'].update({k:bool(isinstance(network,dict) and network.get(k)) for k in METRICS})
     lift=data.get('lift')
@@ -338,6 +349,19 @@ def normalize(data):
         result['fuel'][limit]=max(0.01,float(fuel.get(limit,3)))
     result['fuel'].update(use_leader=bool(fuel.get('use_leader',True)),
                           fuel_only=bool(fuel.get('fuel_only',False)))
+    panel = result['fuel']
+    for name,default in dict(critical=True,early=False,above=True).items():
+        panel[name] = bool(fuel.get(name,default))
+    for name,default,low,high in [('critical_at',1,.01,100),('tank_percent',100,0,100),
+                                  ('banner_font',18,8,32),('banner_alpha',100,1,100)]:
+        panel[name] = max(low,min(high,float(fuel.get(name,default))))
+    for name,default in dict(critical_bg='#d71928',critical_fg='#ffffff',
+                             early_bg='#ffda32',early_fg='#171a20').items():
+        value = str(fuel.get(name,''))
+        panel[name] = value if re.fullmatch('#[a-fA-F0-9]{6}',value) else default
+    for name,default in [('critical_text','PARAR NESTA VOLTA'),
+                         ('early_text','POSSIBILIDADE DE PARAR NA PRÓXIMA VOLTA')]:
+        panel[name] = str(fuel.get(name,'')).strip()[:56] or default
     result['fuel'].update(last=bool(fuel.get('last')),safety=max(0.0,float(fuel.get('safety') or 0)))
     for key in ('tyres','engine'):
         result[key].update(thermal_options(data,key))
@@ -357,6 +381,7 @@ def normalize(data):
             enabled = list(dict.fromkeys(k for k in selected if k in CHANNELS)) if isinstance(selected,list) else []
             result[key].update(seconds=max(2,min(60,int(raw.get('seconds',6)))),
                                width=max(206,min(960,int(raw.get('width',360)))),
+                               show_wheels=bool(raw.get('show_wheels', bool({'abs','lock'}.intersection(enabled)))),
                                abs_ms=max(0,min(300,int(raw.get('abs_ms',50)))),
                                abs_brake=max(0,min(100,int(raw.get('abs_brake',0)))),
                                channels=enabled or ['brake','throttle'])
@@ -615,12 +640,12 @@ def run(pipe, folder):
                 continue
             win = tk.Toplevel(root)
             win.withdraw()
-            win.configure(bg='#181e2a')
+            win.configure(bg='#101115')
             win.overrideredirect(True)
             win.attributes('-topmost',True,'-alpha',opt['alpha']/100)
             scale = opt['size']/100
             w,h = (round(v*scale) for v in panel_size(key,opt))
-            canvas = tk.Canvas(win,width=w,height=h,bg='#181e2a',highlightthickness=0,bd=0)
+            canvas = tk.Canvas(win,width=w,height=h,bg='#101115',highlightthickness=0,bd=0)
             if key=='fuel':
                 canvas.strategy = strategy
             if key in thermal:
@@ -656,6 +681,43 @@ def run(pipe, folder):
             gdi.DeleteObject(region)
         win.attributes('-alpha',config[key_visible]['alpha']/100)
 
+    def banner(c,opt,state):
+        if state=='NORMAL':
+            if hasattr(c,'notice'):
+                c.notice.master.withdraw()
+            return
+        z = opt['size']/100
+        w,h = int(c['width']),round(48*z)
+        if not hasattr(c,'notice'):
+            win = tk.Toplevel(c.master)
+            win.withdraw()
+            win.overrideredirect(True)
+            win.attributes('-topmost',True)
+            c.notice = tk.Canvas(win,width=w,height=h,highlightthickness=0,bd=0)
+            c.notice.pack()
+        board = c.notice
+        win = board.master
+        x,y = positions['fuel']
+        y += -h if opt['above'] else int(c['height'])
+        top = user.GetSystemMetrics(77)
+        if y<top or y+h>top+user.GetSystemMetrics(79):
+            y = positions['fuel'][1]+(int(c['height']) if opt['above'] else -h)
+        win.geometry(f'{w}x{h}+{x}+{y}')
+        if board.__dict__.get('alert')!=state:
+            board.alert = state
+            kind = 'critical' if state=='CRITICAL' else 'early'
+            board.configure(bg=opt[kind+'_bg'])
+            board.delete('all')
+            text = opt[kind+'_text']
+            size = round(z*opt['banner_font'])
+            item = board.create_text(w/2,h/2,text=text,fill=opt[kind+'_fg'],font=('Consolas',-size,'bold'))
+            while board.bbox(item)[2]>w-4 and size>5:
+                size -= 1
+                board.itemconfigure(item,font=('Consolas',-size,'bold'))
+        if win.state()=='withdrawn':
+            reveal(board,'fuel')
+            win.attributes('-alpha',opt['banner_alpha']/100)
+
     def tick():
         nonlocal display, config, reader, check, reference, last_sample, last_seen, signals
         try:
@@ -688,7 +750,7 @@ def run(pipe, folder):
                 except OSError:
                     pass
         radius = config['radar']['radius'] if 'radar' in windows else 0
-        sample = reader.read(hud=True,radar_range=radius) if reader else None
+        sample = reader.read(hud=windows,radar_range=radius) if reader and windows else None
         paused = False
         if sample and config:
             sample['raw_abs']=sample['abs_active']
@@ -710,11 +772,18 @@ def run(pipe, folder):
             coach.reset()
         elif not paused:
             coach.update(dict(sample,abs_active=sample['raw_abs']),now,'corner' in windows and config['locked'])
+        if sample and 'fuel' in windows and (not garage or sample['game']['scoring'].get('finished')):
+            strategy.observe(sample)
+            plan = strategy.calculate(sample,rest.values.get('fuel'),config['fuel'])
+            windows['fuel'].plan = plan
+            strategy.record(folder/'fuel_strategy.jsonl',sample,plan)
         if not sample or garage or (config.get('hide_paused') and paused):
             if not sample or garage:
                 strategy.clean = False
                 history.clear()
             for c in windows.values():
+                if hasattr(c,"notice"):
+                    c.notice.master.withdraw()
                 if c.master.state()!='withdrawn':
                     c.master.withdraw()
             return root.after(75,tick)
@@ -722,7 +791,7 @@ def run(pipe, folder):
         if sample and 'delta' in windows:
             delta = reference.update(sample,config['delta']['scope'])
         if sample and 'trace' in windows:
-            history.append((now,channels(sample)))
+            history.append((now,channels(sample) + wheel_states(sample)))
             while history and history[0][0]<now-config['trace']['seconds']:
                 history.popleft()
         else:
@@ -732,7 +801,7 @@ def run(pipe, folder):
             clear = clear_background(key,config[key])
             if c.__dict__.get('clear') != clear:
                 c.clear = clear
-                background = '#010203' if clear else '#181e2a'
+                background = '#010203' if clear else '#101115'
                 c.configure(bg=background)
                 c.master.configure(bg=background)
                 c.master.attributes('-transparentcolor',background if clear else '')
@@ -745,8 +814,7 @@ def run(pipe, folder):
                 if not visible:
                     c.radar_state = (0,{})
             if key=='fuel' and sample:
-                strategy.observe(sample)
-                c.plan = strategy.calculate(sample,rest.values.get('fuel'),config[key])
+                banner(c,config[key],c.plan['state'])
                 visible = show_fuel(c.plan,config[key])
             if visible:
                 try:
@@ -863,6 +931,111 @@ def rounded(c,z,x,y,w,h,r,fill,outline=''):
                      fill=fill,outline=outline,width=1)
 
 
+def health_color(value):
+    if value is None:
+        return '#93a4b7'
+    stops = ((255,79,94),(255,144,47),(255,217,83),(55,229,151))
+    pos = value * 3
+    i = min(2,int(pos))
+    return '#' + ''.join(f'{round(a+(b-a)*(pos-i)):02x}' for a,b in zip(stops[i],stops[i+1]))
+
+
+def damage_values(sc,wheels,data):
+    def fraction(v):
+        return v if isinstance(v,(float,int)) and 0<=v<=1 else None
+
+    def remaining(v):
+        return 1-v if fraction(v) is not None else None
+
+    wear = (data or {}).get('wearables') or {}
+    aero = remaining((wear.get('body') or {}).get('aero'))
+    suspension = wear.get('suspension') or []
+    suspension = [remaining(v) for v in suspension] if isinstance(suspension,list) else []
+    tyres = []
+    for key in ('FL','FR','RL','RR'):
+        w = wheels.get(key,{})
+        tyres.append(0 if w.get('flat') or w.get('detached') else fraction(w.get('wear_fraction')))
+    worst = lambda values: min((v for v in values if v is not None),default=None)
+    totals = dict(aero=aero,body=fraction(sc.get('body')),suspension=worst(suspension),
+                  tyres=0 if sc.get('flat') else worst(tyres))
+    return totals,tyres,suspension if len(suspension)==4 else [None]*4
+
+
+def draw_damage(c,z,opt,sc,wheels,data,label,box,en):
+    totals,tyres,susp = damage_values(sc,wheels,data)
+    fields = [k for k in DAMAGE_FIELDS if opt.get('show_'+k,True)]
+    advanced = opt.get('advanced')
+    def line(color,*points,weight=2):
+        c.create_line(*(p*z for p in points),fill=color,width=max(1,round(weight*z)),joinstyle='round')
+
+    def circle(x,y,r,color,fill=''):
+        c.create_oval((x-r)*z,(y-r)*z,(x+r)*z,(y+r)*z,outline=color,fill=fill,width=max(1,round(2*z)))
+
+    if not fields:
+        label(176 if advanced else 120,50,'No indicators' if en else 'Sem indicadores',14)
+        return
+    left = 113 if advanced else 0
+    for i,key in enumerate(fields):
+        y = 102+(i-(len(fields)-1)/2)*34 if advanced else 41+i*27
+        value = totals[key]
+        ink = health_color(value)
+        x = left+19
+        if key=='tyres':
+            circle(x,y,8,ink)
+            circle(x,y,4,ink)
+        elif key=='suspension':
+            line(ink,x,y-10,x,y-7,x+5,y-5,x-5,y-2,x+5,y+1,x-5,y+4,x,y+7,x,y+10)
+        elif key=='body':
+            line(ink,x-9,y+4,x-9,y-1,x-5,y-6,x+5,y-6,x+9,y-1,x+9,y+4,x-9,y+4)
+            line(ink,x-8,y-1,x+8,y-1)
+            for dx in (-7,4):
+                box(x+dx,y+4,3,3,ink)
+        else:
+            line(ink,x-9,y-5,x+9,y-5,x+4,y,x-6,y,x-9,y-5)
+            line(ink,x,y,x,y+5,x-7,y+5,x+7,y+5)
+        label(left+72,y,DAMAGE_FIELDS[key],13)
+        for j in range(10):
+            bx = left+118+j*6
+            box(bx,y-4,5,8,'#394555')
+            if value is not None and value*10>j:
+                box(bx,y-4,5*min(1,value*10-j),8,ink)
+        label(left+207,y,f'{value:.0%}' if value is not None else '—',17,ink)
+    if not advanced:
+        return
+
+    # Top view, nose up. Only the last contact has spatial coordinates.
+    shell = health_color(totals['body']) if 'body' in fields else '#627388'
+    glass = '#101924'
+    def shape(fill,edge,*points):
+        c.create_polygon(*(v*z for v in points),fill=fill,outline=edge,width=max(1,round(z*2)))
+
+    shape('#283547',shell,29,42,39,33,73,33,83,42,86,68,81,81,81,117,
+          86,129,83,155,73,161,39,161,29,155,26,129,31,117,31,81,26,68)
+    shape(glass,'#7d91aa',36,75,43,67,69,67,76,75,71,92,41,92)
+    shape(glass,'#7d91aa',41,116,71,116,76,135,36,135)
+    for x in (36,76):
+        line(glass,x,86,x,117,weight=4)
+    line('#8195ab',26,150,86,150,weight=5)
+    for i,(x,y) in enumerate(((21,62),(91,62),(21,132),(91,132))):
+        inside = 1 if x<56 else -1
+        if 'tyres' in fields:
+            box(x-5,y-12,10,24,health_color(tyres[i]))
+            for dy in (-7,0,7):
+                box(x-5,y+dy,10,2,glass)
+        if 'suspension' in fields:
+            color = health_color(susp[i])
+            line(color,x+inside*7,y-5,x+inside*16,y,x+inside*7,y+5)
+            circle(x+inside*16,y,3,color,glass)
+    impact = sc.get('impact')
+    if 'body' in fields and impact and None not in impact and any(impact) and totals['body'] not in (None,1):
+        dx,dz = impact
+        scale = max(abs(dx),abs(dz)/2.2)
+        x,y = 56+27*dx/scale,97+60*dz/scale
+        circle(x,y,8,'#fff0df','#bf313f')
+        label(x,y,'!',14)
+        label(56,178,'Last hit' if en else 'Últ. impacto',12,'#ffac61')
+
+
 def draw(c,key,s,history,delta,rest,locked,options=None):
     c.delete('all')
     opt = options or normalize({})[key]
@@ -889,7 +1062,8 @@ def draw(c,key,s,history,delta,rest,locked,options=None):
                     text=text.replace(word,translation)
             text=text.replace("°C",DISPLAY.get("temp","°C"))
             if mph: text=text.replace("km/h","mph")
-        overlay_text(c,clear,x*z,y*z,text=text,fill=flash_ink or color,font=('Consolas',-round(size*z),'bold'))
+        outline_hp = key=='tyres' and isinstance(text,str) and text.endswith('%')
+        overlay_text(c,clear or outline_hp,x*z,y*z,text=text,fill=flash_ink or color,font=('Consolas',-round(size*z),'bold'))
     def box(x,y,w,h,color):
         if clear and color in ('#163349','#123a39','#113b39','#153349','#122639'):
             return
@@ -899,13 +1073,14 @@ def draw(c,key,s,history,delta,rest,locked,options=None):
         radar.draw(c,z,opt,(s or {}).get('nearby',[]),label,clear)
         return
     if not clear:
-        rounded(c,z,1,1,width-2,height-2,10,'#1c2230','#394153' if locked else '#cdab67')
+        rounded(c,z,1,1,width-2,height-2,7,'#17191f','#464951' if locked else '#ff902f')
+        box(9,1,min(36,width-18),2,'#ff902f')
     if key=="network":
         info=c.__dict__.get("connection",{})
         ping,fps=info.get("ping_ms"),info.get("fps")
         age=info.get("ping_age_s") or 0
         suffix=f" · {age}s" if age>=30 else ""
-        label(73,12,f"LMU {ping if ping is not None else '—'} ms{suffix}",12,"#ffc064" if suffix else mint)
+        label(73,12,f"LMU {ping if ping is not None else '—'} ms{suffix}",12,"#ffc064" if suffix else white)
         label(184,12,f"{fps if fps is not None else '—'} FPS",12)
         metrics=c.__dict__.get("metrics",{})
         for k,left,span in network_columns(opt):
@@ -929,7 +1104,7 @@ def draw(c,key,s,history,delta,rest,locked,options=None):
         else:
             label(103,14,'Pneus',13,dim)
     elif key not in ('gear','wheel','trace','delta') or not s:
-        label(width/2,14,'Marcha' if compact else TITLES[key],13,dim)
+        label(width/2,14,'Marcha' if compact else TITLES[key],13,'#ffac61')
     if not s:
         if key=='gear':
             c.flash_key=None
@@ -970,22 +1145,20 @@ def draw(c,key,s,history,delta,rest,locked,options=None):
         if opt.get('advanced'):
             draw_tyres(c,z,s,opt,temps,badges,history_temp,rates,wear,label,box)
             return
-        h = 32+18*len(modes)
-        for i,value in enumerate(temps):
+        h = 48+18*len(modes)
+        for i,(value,wheel) in enumerate(zip(temps,s["wheels"].values())):
             x,y = 7+i%2*108,25+i//2*(h+4)
             if i%2==0:
                 code = badges[i//2]
                 bg = {'S':'#ff5b61','M':'#ffd148','H':'#f5f6ff','W':'#63b8ff'}.get(code,dim)
                 rounded(c,z,93,y+5,20,22,7,bg)
                 label(103,y+16,code,15,'#08131c')
-            if value is None:
-                label(x+42,y+h/2,'—',21,dim)
-                continue
-            color = thermal_color('tyres',value,opt)
+            color = thermal_color('tyres',value,opt) if value is not None else '#263b4e'
             rounded(c,z,x,y,84,h,8,color)
-            label(x+42,y+16,f'{temperature(value):.0f}°',22,text_on(color))
+            label(x+42,y+14,f'{temperature(value):.0f}°' if value is not None else '—',21,text_on(color))
+            draw_tyre_life(c,z,x+4,y+26,76,wheel.get('wear_fraction'),opt,label)
             for j,mode in enumerate(modes):
-                row_y = y+38+18*j
+                row_y = y+55+18*j
                 box(x+3,row_y-8,78,17,'#0d1c29')
                 text,tint = temperature_trend(opt,history_temp,rates,i,mode)
                 label(x+42,row_y,text,12,tint)
@@ -1097,7 +1270,7 @@ def draw(c,key,s,history,delta,rest,locked,options=None):
             model = model[:chars-1]+'…'
         font_size = min(14,round((94 if compact else 270)/max(1,len(model))))
         if opt['show_model']:
-            label(width/2,12,model,font_size,mint)
+            label(width/2,12,model,font_size,'#ffac61')
         if opt['show_limiter'] and sc.get('speed_limiter'):
             label(38,24,'LIMITADOR',10,red)
         if opt['show_gear']:
@@ -1161,12 +1334,18 @@ def draw(c,key,s,history,delta,rest,locked,options=None):
                 label(x,36,name,15,color)
                 box(x-width*.15,49,width*.3,78,'#213448')
                 box(x-width*.15,127-78*v,width*.3,78*v,color)
+                if not clear:
+                    for tick in range(1,4):
+                        box(x-width*.15,49+19.5*tick,width*.3,1,'#17191f')
                 label(x,143,round(100*v),18)
             else:
                 y = 40+i*34
                 label(15,y,name,16,color)
                 box(30,y-7,width-89,14,'#213448')
                 box(30,y-7,(width-89)*v,14,color)
+                if not clear:
+                    for tick in range(1,4):
+                        box(30+(width-89)*tick/4,y-7,1,14,'#17191f')
                 label(width-30,y,round(100*v),20)
     elif key=='wheel':
         angle = steering_angle(s,opt,rest)
@@ -1188,7 +1367,7 @@ def draw(c,key,s,history,delta,rest,locked,options=None):
             dx,dy = math.sin(a+offset),-math.cos(a+offset)
             start = 32 if not offset else 0
             c.create_line((x+start*dx)*z,(y+start*dy)*z,(x+40*dx)*z,(y+40*dy)*z,
-                          fill=mint if not offset else '#829ab2',width=6*z)
+                          fill='#ff902f' if not offset else '#829ab2',width=6*z)
         if opt['degrees']:
             label(147,43 if alerts else 49,f'{angle:+.0f}°',22)
         for i,(tag,tint) in enumerate(alerts):
@@ -1223,13 +1402,7 @@ def draw(c,key,s,history,delta,rest,locked,options=None):
         label(22,y,'TC' if s['tc_active'] else '',12,mint)
         label(185,y,'ABS' if s['abs_active'] else '',12,red)
     elif key=='damage':
-        wear = rest.get(key,{}).get('wearables',{})
-        aero = wear.get('body',{}).get('aero',-1)
-        susp = max(wear.get('suspension',[]) or [-1])
-        tyre = 0 if sc['flat'] else min(w['wear_fraction'] for w in s['wheels'].values())
-        for i,(name,value) in enumerate([('Aero',1-aero),('Lataria',sc['body']),('Susp.',1-susp),('Pneus',tyre)]):
-            label(51,32+i*18,name,14,dim)
-            label(149,32+i*18,f'{value:.0%}' if 0<=value<=1 else '—',16,mint)
+        draw_damage(c,z,opt,sc,s['wheels'],rest.get(key),label,box,english)
     elif key=='weather':
         draw_weather(c,z,game,rest.get('weather'),opt,label,box)
     elif key=='fuel':
@@ -1240,6 +1413,9 @@ def draw(c,key,s,history,delta,rest,locked,options=None):
         if plan is None:
             strategy.observe(s)
             plan = strategy.calculate(s,rest.get('fuel'),opt)
+        if plan.get('state')=='ESTRATÉGICO':
+            rounded(c,z,1,1,width-2,height-2,10,opt['early_bg'])
+            rounded(c,z,5,5,width-10,height-10,7,'#1c2230')
         draw_fuel(plan,s,label,box)
 
 
@@ -1248,20 +1424,77 @@ TRACE_COLORS = ('#ffcf56','#60bcff','#ff566d','#3de0a1','#ff9849','#ff729d',
                 '#a6b8ff','#ceb5ff','#53caff','#ecf5ff','#ffe698')
 
 
+WHEEL_COLORS = ('#8293a2', '#3de0a1', '#ffcf56', '#ff455b')
+
+
+def wheel_band(opt):
+    return 56 if opt['show_wheels'] else 0
+
+
+def wheel_states(sample):
+    braking = (sample.get('brake') or 0) > .08
+    wheels = [sample.get('wheels', {}).get(k, {}) for k in ('FL','FR','RL','RR')]
+    def state(i,wheel):
+        slip = wheel.get('slip')
+        if not braking or (sample.get('speed_kmh') or 0) < 15:
+            return 0
+        if slip is not None and math.isfinite(slip):
+            if slip < -.85:
+                return 3
+            if slip <= -.15:
+                return 2
+        # Pressure imbalance during ABS is a warning, never proof of lock.
+        pressure = wheel.get('applied')
+        other = wheels[i ^ 1].get('applied')
+        if sample.get('abs_active') and pressure is not None and other is not None:
+            if other >= .05 and pressure < .85 * other:
+                return 2
+        if slip is None or not math.isfinite(slip):
+            return 0
+        return 1
+    return tuple(state(i,w) for i,w in enumerate(wheels))
+
+
 def draw_trace(c,z,width,height,opt,history):
     seconds = opt['seconds']
     keys = opt['channels']
     left, right, top, bottom = 53,width-10,23,height-10
     span = right-left
+    band = wheel_band(opt)
+    if band and history and len(history[-1][1]) == len(CHANNELS)+4:
+        bottom -= band
+        start_time = history[-1][0]-seconds
+        names = ('FL','FR','RL','RR') if DISPLAY.get('lang')=='en' else ('DE','DD','TE','TD')
+        for i,name in enumerate(names):
+            y = (bottom+14+i*14)*z
+            level = history[-1][1][len(CHANNELS)+i]
+            c.create_rectangle(8*z,y-5*z,18*z,y+5*z,fill=WHEEL_COLORS[level],outline='')
+            overlay_text(c,clear_background('trace',opt),34*z,y,text=name,fill='#c9deed',
+                         font=('Consolas',-round(11*z),'bold'))
+            c.create_line(left*z,y,right*z,y,fill='#23394b')
+            # Keep the strongest event in each pixel at long time scales.
+            peaks = {}
+            for stamp,values in history:
+                state = values[len(CHANNELS)+i]
+                if state >= 1:
+                    x = round((left+span*(stamp-start_time)/seconds)*z)
+                    peaks[x] = max(state,peaks.get(x,0))
+            for x,state in sorted(peaks.items(),key=lambda item:item[1]):
+                h = (1 if state == 1 else 4)*z
+                c.create_line(x,y-h,x,y+h,fill=WHEEL_COLORS[state],width=max(2,round(2*z)))
     overlay_text(c,clear_background("trace",opt),(left+right)*z/2,12*z,text=preferences.ICONS["trace"] if DISPLAY.get("icons")=="only" else "📈 "+("History" if DISPLAY.get("lang")=="en" else "Histórico")+f" · {seconds} s",fill='#abc5d8',
                   font=('Consolas',-round(13*z),'bold'))
     for i,key in enumerate(keys):
         idx = CHANNELS.index(key)
         overlay_text(c,clear_background("trace",opt),27*z,(14+i*15)*z,text=DISPLAY.get("speed","km/h") if idx==9 else TRACE_LABELS[idx],fill=TRACE_COLORS[idx],
                       font=('Consolas',-round(12*z),'bold'))
+    if not clear_background('trace',opt):
+        for i in range(1,4):
+            x = (left+span*i/4)*z
+            c.create_line(x,top*z,x,bottom*z,fill='#2a303a',dash=(2,4))
     for i in range(5):
         y = top+(bottom-top)*i/4
-        c.create_line(left*z,y*z,right*z,y*z,fill='#23394b')
+        c.create_line(left*z,y*z,right*z,y*z,fill='#49515d' if i in (0,4) else '#303640')
     if not history:
         return
     start = history[-1][0]-seconds
@@ -1280,7 +1513,9 @@ def draw_trace(c,z,width,height,opt,history):
         if idx<2 or len(indices)<2:
             continue
         points = [point(j,idx) for j in indices]
-        c.create_line(points,fill=TRACE_COLORS[idx],width=max(1,1.7*z))
+        c.create_line(points,fill=TRACE_COLORS[idx],width=max(1,1.8*z),joinstyle='round')
+        x,y = points[-1]
+        c.create_line(x-2*z,y,x+2*z,y,fill=TRACE_COLORS[idx],width=max(2,4*z),capstyle='round')
     for key,pedal in [('abs',2),('tc',3)]:
         if key not in keys:
             continue
@@ -1335,6 +1570,26 @@ class WearHistory:
         return (loss*100,remaining/loss) if loss>.00001 else (None,None)
 
 
+def draw_tyre_life(c,z,x,y,width,remaining,opt,label):
+    rounded(c,z,x,y,width,19,5,'#0d1c29','#b33040' if remaining == 0 else '')
+    if remaining is not None and 0 < remaining <= 1:
+        if remaining >= .8:
+            color = '#137653'
+        elif remaining > .5:
+            color = '#ffda32'
+        elif remaining > .25:
+            color = '#f58120'
+        else:
+            color = '#b33040'
+        rounded(c,z,x,y,width*remaining,19,5,color)
+    if opt.get('show_wear_percent',True):
+        label(x+width/2,y+9,tyre_percent(remaining),15,'#ffffff')
+
+
+def tyre_percent(remaining):
+    return f'{remaining:.0%}' if remaining is not None and 0 <= remaining <= 1 else '—'
+
+
 def draw_tyres(c,z,s,opt,temps,badges,stats,rates,wear,label,box):
     modes = trend_modes(opt)
     muted,white,mint = '#a6b8ca','#f2f8ff','#50e0b6'
@@ -1377,10 +1632,7 @@ def draw_tyres(c,z,s,opt,temps,badges,stats,rates,wear,label,box):
         remain = w.get('wear_fraction')
         valid = remain is not None and 0<=remain<=1
         loss,laps = wear.estimate(i,remain if valid else None)
-        box(info,y+68,140,4,'#324758')
-        if valid:
-            box(info,y+68,140*remain,4,mint)
-        label(info+17,y+86,f'{remain:.0%}' if valid else '—',13,white)
+        draw_tyre_life(c,z,info,y+76,42,remain,opt,label)
         label(info+69,y+86,f'{loss:.1f}%/v' if loss else '—/v',11,muted)
         count = '—' if laps is None else ('99+' if laps>99 else f'{laps:.1f}')
         label(info+120,y+86,count+' v',12,white)

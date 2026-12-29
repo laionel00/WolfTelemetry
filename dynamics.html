@@ -1,28 +1,40 @@
 <!doctype html><meta charset=utf-8><style>
-html:not(.overlay){background:#080e18;color-scheme:dark}
-html:not(.overlay) body{background:#080e18;padding:10px 12px}
-#info{color:#36dcb6}#notice{color:#f5bf62;margin-top:6px}
+html:not(.overlay){background:#0e0f12;color-scheme:dark}
+html:not(.overlay) body{background:#0e0f12;padding:10px 12px}
+#info{color:#ff902f}#notice{color:#f5bf62;margin-top:6px}
 [hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;color:#e6f2ff;font:14px/1.5 Segoe UI,sans-serif;color-scheme:dark}
-h1,h3{margin:5px 0 12px}small,label,summary{color:#9cb6cd}strong,summary{color:#36dcb6}
-section,details,#hud{background:#101c2a;padding:14px;border:1px solid #28415b;border-radius:13px;margin:10px 0}
-select,input,button{background:#192c40;color:inherit;border:1px solid #36536c;border-radius:7px;padding:6px;max-width:100%;margin:3px}
-button,summary{cursor:pointer}button:hover{border-color:#36dcb6}canvas{width:100%;display:block;cursor:crosshair}
+h1,h3{margin:5px 0 12px}small,label,summary{color:#9cb6cd}strong,summary{color:#ff902f}
+section,details,#hud{background:#191c21;padding:14px;border:1px solid #3a3f49;border-radius:13px;margin:10px 0}
+select,input,button{background:#272b32;color:inherit;border:1px solid #494f59;border-radius:7px;padding:6px;max-width:100%;margin:3px}
+button,summary{cursor:pointer}button:hover{border-color:#ff902f}canvas{width:100%;display:block;cursor:crosshair}
 #capture{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:8px 0 16px}
-#capture input{accent-color:#36dcb6;width:19px;height:19px;vertical-align:middle}
+#capture input{accent-color:#ff902f;width:19px;height:19px;vertical-align:middle}
 #capture label{cursor:pointer;color:#e6f2ff;font-weight:600}
-.reading{display:flex;gap:6px 18px;flex-wrap:wrap;font-size:13px;font-variant-numeric:tabular-nums;margin:6px 0}
-.reading small{font-size:13px}#plots canvas{touch-action:pan-y}
-#plots section{padding:12px 16px}
+#capture{border:1px solid #49423c;border-radius:10px;background:#191c21;padding:12px 15px}
+#capture small{flex-basis:100%;font-size:13px;color:#c9cdd6}
+#capture b{color:#ffad64}
+#app button:disabled{opacity:.55;cursor:not-allowed}
+#map,#lesson{background:#111419;border-radius:8px;margin:10px 0}
+#map{height:clamp(180px,22vw,295px)}
+#lesson{cursor:default;height:138px;margin:0}
+.lessonPlot{position:relative;overflow:hidden;margin:10px 0}
+@media(prefers-reduced-motion:no-preference){
+ details[open] .lessonPlot:after{content:'';position:absolute;inset:0;border-left:1px solid #ff902f;pointer-events:none;animation:scanLesson 3.6s linear infinite}
+ @keyframes scanLesson{to{transform:translateX(100%)}}
+}
+#report,#lab{overflow:auto}
 #hud{margin:0;font-variant-numeric:tabular-nums;padding:9px;line-height:1.65;overflow:hidden}
-#hud b{font-size:18px}pre{white-space:pre-wrap}td,th{text-align:left;padding:4px 12px;border-bottom:1px solid #294059}
+#hud b{font-size:18px}pre{white-space:pre-wrap}td,th{text-align:left;padding:4px 12px;border-bottom:1px solid #3a3f48}
 </style>
 <div id=hud hidden></div>
 <main id=app>
 <small>WOLF TELEMETRY　 /　 LMU</small><h1>Dinâmica Veicular</h1>
-<div id=capture><label><input id=dynamicMode type=checkbox disabled> Captura dinâmica</label>
-<strong id=modeStatus>Verificando…</strong><small>Até 100 Hz • A gravação normal continua com a captura dinâmica desligada.</small></div>
+<div id=capture><label><input id=dynamicMode type=checkbox disabled aria-describedby=modeHelp> Captura dinâmica</label>
+<strong id=modeStatus role=status>Verificando…</strong>
+<small id=modeHelp><b>Ativar aumenta o uso de CPU e disco.</b> A captura chega a 100 Hz e pode reduzir o FPS. Em PCs mais fracos, deixe desligada.</small>
+<small>Desligada, a dinâmica para de gravar e o overlay desta tela fica inativo. O histórico básico e os overlays configurados separadamente continuam funcionando.</small></div>
 <details><summary>Plataforma experimental e overlay</summary>
-<div id=options></div><button id=openHud>Abrir overlay</button>
+<div id=options></div><button id=openHud disabled>Abrir overlay</button>
 <small>Arraste para mover • Alt+F4 fecha • Sem sinal em cinza. Índice de treino, não autoriza frear.</small></details>
 <section><div id=pick></div><button id=refresh>Atualizar</button><button id=reset>Volta inteira</button>
 <select id=turn></select> <span id=info></span><div id=notice></div>
@@ -36,7 +48,7 @@ button,summary{cursor:pointer}button:hover{border-color:#36dcb6}canvas{width:100
 <p>Em uma reta conhecida, alivie o acelerador e aumente o freio de forma contínua. Compare o tempo do trecho. Uma espera longa com ambos os pedais soltos pode custar tempo. No trail braking, alivie gradualmente conforme aumenta o esterço. Procure picos de yaw e oscilações de carga na entrada, conferindo também zebras e ABS.</p>
 <label>Simulação ilustrativa • intervalo <input type=range id=delay min=0 max=600 value=120></label><output id=ms></output>
 <label>Rampa de freio <input type=range id=ramp min=50 max=500 value=200></label>
-<canvas id=lesson width=900 height=130></canvas>Verde • acelerador　Rosa • freio　Azul • movimento ilustrativo do nariz</details>
+<div class=lessonPlot><canvas id=lesson width=900 height=130 aria-label="Exemplo de transição entre acelerador e freio"></canvas></div>Verde • acelerador　Rosa • freio　Azul • movimento ilustrativo do nariz</details>
 <div id=plots></div></main>
 <script src="/preferences.js"></script>
 <script>
@@ -176,9 +188,11 @@ const api=(id,lap)=>get('dynamics?id='+id+'&lap='+lap)
 let refKey,refEvents=[],lastEvent,lastLap
 async function updateHud(){
  let h=$('hud')
+ let repeat=true
  try{
  Object.assign(opt,read())
  let data=await get('dynamics?live=1')
+ if(data.disabled)repeat=false
  if(!data.rows.length){h.textContent=data.disabled?'● WOLF　Captura dinâmica desligada':'● WOLF　Aguardando dados do LMU';h.style.color='#9cacbc';lastEvent=null;return}
  let {a,events}=analyze(data,opt),p=a.at(-1)
  if(data.sid!==lastLap){lastEvent=null;lastLap=data.sid}
@@ -199,7 +213,7 @@ async function updateHud(){
  h.innerHTML=lines.filter((_,i)=>opt['show'+i]!==false).join('　')
  if($('spark'))line($('spark').getContext('2d'),a.map(x=>[320+(x.t-p.t)*80,num(x.pitch)?22-x.pitch*1.8:null]),opt.accent)
  }catch(err){h.textContent='Sem sinal • '+err.message}
- finally{setTimeout(updateHud,1000/Math.max(1,Math.min(10,opt.hz)))}
+ finally{if(repeat)setTimeout(updateHud,1000/Math.max(1,Math.min(10,opt.hz)))}
 }
 const groups=[
  ['Pedais %','gas','brake'],['Pitch °/s • ângulo °','pitch','angle'],['Alturas D/T mm','front','rear'],
@@ -224,68 +238,25 @@ function draw(e){
  let r=match(B.events,e?.d),seg=duration(A.a),ref=duration(B.a)
  let note=e?.gap<1&&num(e.gap)?'Possível tráfego • menos de 1 s para o carro à frente na classificação.':e?.shift?'Troca de marcha durante o alívio. Compare outra passagem.':!r?'Sem frenagem correspondente em até 85 m.':e.wait>r.wait+70&&num(r.wait)&&num(seg)&&num(ref)&&seg>ref?'O intervalo maior coincidiu com perda neste trecho. Teste reduzir a espera mantendo o ponto de frenagem.':num(r.abs)&&e.abs>r.abs+100?'Mais tempo em ABS. Compare a rampa de pressão com pneus e pista semelhantes.':'Compare mínima e retomada antes de alterar a técnica.'
  $('report').innerHTML=(e?note:'Escolha uma frenagem para ver as fases.')+table(e?metrics:{segment:metrics.segment},{...e,segment:seg},{...r,segment:ref})+'<small>Tempos absolutos no relógio do LMU. Δ do trecho positivo indica perda. Tráfego e trocas não são classificados com certeza.</small>'
- $('plots').replaceChildren()
- let drag
- const readers=[]
  const channels={gas:'Acelerador',brake:'Freio',pitch:'Pitch rate',angle:'Ângulo',front:'Dianteira',rear:'Traseira',F:'Dianteira',R:'Traseira',gy:'Longitudinal',gx:'Lateral',gz:'Vertical',v:'Velocidade',abs:'ABS',yaw:'Yaw',roll:'Roll',steer:'Volante',df:'Dianteira',dr:'Traseira',score:'Estabilidade',rakeMM:'Diferença',rake:'Ângulo'}
  for(let k of wheels)for(let prefix of ['','u','p','h'])channels[prefix+k]=({fl:'Diant. esq.',fr:'Diant. dir.',rl:'Tras. esq.',rr:'Tras. dir.'})[k]
- function inspect(d){
-  let p=nearest(a,d),q=nearest(b,d)
-  if(q&&abs(q.d-d)>15)q=null
-  for(let update of readers)update(p,q)
- }
  const charts=groups.slice()
  if(a.some(p=>num(p.hfl)))charts.splice(3,0,['Altura por roda mm','hfl','hfr','hrl','hrr'])
  if(opt.wb>0)charts.splice(-1,0,['Rake estimado °','rake'])
- for(let [label,...keys] of charts){
-  let box=document.createElement('section'),el=document.createElement('canvas')
-  box.textContent=label
-  let readout=document.createElement('div')
-  readout.className='reading'
-  box.append(readout)
-  if(keys[0]==='rakeMM'&&!(opt.wb>0))box.append('Informe o entre-eixos nas opções para ver também o ângulo.')
-  if(keys[0]==='score'&&a.some(p=>p.partial))box.append(' • Parcial, sem carga dos pneus')
-  box.append(el);el.style.background='linear-gradient(to right,transparent var(--cursor,0px),#ffffff66 var(--cursor,0px),transparent calc(var(--cursor,0px) + 2px))';$('plots').append(box);el.width=960;el.height=105
-  let c=el.getContext('2d'),min=Infinity,max=-Infinity
-  for(let set of [a,b])for(let p of set)for(let k of keys)if(num(p[k])){min=Math.min(min,p[k]);max=Math.max(max,p[k])}
-  c.fillStyle='#98b2cb';c.font='13px Segoe UI'
-  if(!num(min)||((keys[0]==='fl'||keys[0]==='df')&&min===0&&max===0)){
-   el.hidden=true
-   readout.textContent=({fl:'O LMU não forneceu cargas individuais utilizáveis.',F:'A distribuição exige cargas individuais dos pneus.',df:'O LMU não forneceu downforce utilizável para este trecho.',steer:'Sem faixa de direção ou amostras de volante.',score:'Requer pitch, aceleração e suspensão em alta frequência.'})[keys[0]]||'Sem amostras deste canal no trecho.'
-   continue
-  }
-  let position=document.createElement('small')
-  readout.append(position)
-  let fields=keys.map((k,i)=>{
-   let field=document.createElement('span')
-   field.style.color=colors()[i]
-   readout.append(field)
-   return field
-  })
-  readers.push((p,q)=>{
-   position.textContent=fmt(p?.d)+' m • '+(p?.phase||'—')+(b.length?' • Atual / Ref.':'')
-   keys.forEach((k,i)=>{
-    let value=x=>k==='abs'?(x?.abs===1?'Ativo':x?.abs===0?'Inativo':'—'):fmt(Wolf.display(k,x?.[k]),2)
-    fields[i].textContent=channels[k]+' '+value(p)+(b.length?' / '+value(q):'')
+ const empty={fl:'O LMU não forneceu cargas individuais utilizáveis.',F:'A distribuição exige cargas individuais dos pneus.',df:'O LMU não forneceu downforce utilizável para este trecho.',steer:'Sem faixa de direção ou amostras de volante.',score:'Requer pitch, aceleração e suspensão em alta frequência.'}
+ Wolf.plotGroup($('plots'),{
+   actual:a,reference:b,lo,hi,initial:e?.d??a[0]?.d,
+   zoom:(start,end)=>{lo=start;hi=end;draw(nearest(aEvents(),(hi+lo)/2))},
+   reset:()=>focusEvent(),
+   charts:charts.map(([title,...keys])=>{
+     const k=keys[0],binary=k==='abs'
+     const note=k==='rakeMM'&&!(opt.wb>0)?'Informe o entre-eixos nas opções para ver também o ângulo.':
+       k==='score'&&a.some(p=>p.partial)?'Parcial, sem carga dos pneus':''
+     return {title,note,binary,empty:empty[k],ignoreZero:k==='fl'||k==='df',
+       range:binary?[0,1]:k==='gas'?[0,100]:null,
+       series:keys.map((key,i)=>({key,name:channels[key],color:colors()[i]}))}
    })
-  })
-  let X=d=>65+885*(d-lo)/(hi-lo||1)
-  for(let i=0;i<=2;i++){c.fillText(fmt(Wolf.display(keys[0],max-(max-min)*i/2)),0,14+i*36);line(c,[[65,10+i*36],[950,10+i*36]],'#20354a')}
-  for(let i=0;i<5;i++)c.fillText(fmt(lo+i*(hi-lo)/4,0)+' m',X(lo+i*(hi-lo)/4)-18,102)
-  keys.forEach((k,i)=>[b,a].forEach(set=>line(c,set.map(p=>[X(p.d),num(p[k])?82-72*(p[k]-min)/(max-min||1):null]),colors()[i],set===b)))
-  let dist=ev=>lo+Math.max(0,Math.min(1,(ev.offsetX/el.clientWidth*960-65)/885))*(hi-lo)
-  el.onpointerdown=ev=>{el.setPointerCapture(ev.pointerId);drag=dist(ev)}
-  el.onpointerup=ev=>{let d=dist(ev);if(num(drag)&&abs(d-drag)>5){lo=Math.min(d,drag);hi=Math.max(d,drag);draw(nearest(aEvents(),(hi+lo)/2))}drag=null}
-  el.onpointermove=ev=>{
-   inspect(dist(ev))
-   $('plots').style.setProperty('--cursor',ev.offsetX+'px')
-  }
- }
- let initial=e?.d??a[0]?.d
- if(num(initial)){
-  inspect(initial)
-  $('plots').style.setProperty('--cursor',((65+885*(initial-lo)/(hi-lo||1))/9.6)+'%')
- }
+ })
 }
 function aEvents(){return A.events.filter(e=>e.d>=lo&&e.d<=hi)}
 function focusEvent(e){
@@ -295,19 +266,30 @@ function focusEvent(e){
  draw(e)
 }
 function mapTrack(){
- let el=$('map'),c=el.getContext('2d'),a=A.a.filter(p=>num(p.x)&&num(p.z)&&num(p.d))
- c.clearRect(0,0,960,174)
+ const el=$('map'),w=el.clientWidth,h=el.clientHeight
+ if(!w||!h||!A)return
+ const scale=Math.min(devicePixelRatio||1,2)
+ el.width=Math.round(w*scale);el.height=Math.round(h*scale)
+ let c=el.getContext('2d'),a=A.a.filter(p=>num(p.x)&&num(p.z)&&num(p.d))
+ c.scale(scale,scale)
  el.onclick=null;if(!a.length)return
  let x=Infinity,z=Infinity,X=-Infinity,Z=-Infinity
  for(let p of a){x=Math.min(x,p.x);X=Math.max(X,p.x);z=Math.min(z,p.z);Z=Math.max(Z,p.z)}
- let s=Math.min(920/(X-x||1),150/(Z-z||1)),xy=p=>[480+(p.x-(X+x)/2)*s,87+(p.z-(Z+z)/2)*s]
+ let s=Math.min((w-32)/(X-x||1),(h-32)/(Z-z||1)),xy=p=>[w/2+(p.x-(X+x)/2)*s,h/2+(p.z-(Z+z)/2)*s]
  const path=rows=>rows.flatMap((p,i)=>i&&Math.hypot(p.x-rows[i-1].x,p.z-rows[i-1].z)>60?[[null,null],xy(p)]:[xy(p)])
- line(c,path(a),'#27c4ff')
- if(B?.a)line(c,path(B.a.filter(p=>num(p.x)&&num(p.z))),'#ff903b')
- c.fillStyle=opt.accent;c.font='bold 14px Segoe UI'
- A.events.forEach((e,i)=>{let p=nearest(a,e.d);if(p)c.fillText(i+1,...xy(p))})
+ line(c,path(a),'#71bfff')
+ if(B?.a)line(c,path(B.a.filter(p=>num(p.x)&&num(p.z))),'#ff903b',true)
+ c.font='bold 13px Segoe UI';c.textAlign='center';c.textBaseline='middle'
+ A.events.forEach((e,i)=>{
+   const p=nearest(a,e.d)
+   if(!p)return
+   const [x,y]=xy(p)
+   c.beginPath();c.arc(x,y,10,0,Math.PI*2)
+   c.fillStyle='#242933';c.fill();c.strokeStyle='#ff902f';c.stroke()
+   c.fillStyle='white';c.fillText(i+1,x,y)
+ })
  el.onclick=ev=>{
-  let x=960*ev.offsetX/el.clientWidth,y=174*ev.offsetY/el.clientHeight
+  let x=ev.offsetX,y=ev.offsetY
   let dist=p=>Math.hypot(x-xy(p)[0],y-xy(p)[1])
   let p=a.reduce((b,p)=>dist(p)<dist(b)?p:b)
   focusEvent(nearest(A.events,p.d))
@@ -344,6 +326,7 @@ async function load(){
  if(!useful){
   $('info').textContent='V'+lap+' • '+(A.a.length<2?'Amostras insuficientes':'Sem movimento suficiente')
   $('report').textContent='Escolha uma volta cronometrada ou atualize após uma passagem em pista.'
+  $('plots').disposePlots?.()
   for(let k of ['turn','plots','lab'])$(k).replaceChildren()
   return
  }
@@ -354,7 +337,7 @@ async function load(){
  $('notice').textContent=absent.length?'Sem sinal útil nesta volta para '+absent.join(', ')+'. ':''
  if(A.a.some(p=>p.partial))$('notice').textContent+='Estabilidade parcial calculada sem a variação das cargas.'
  let hz=(A.a.length-1)/diff(A.a.at(-1)?.t,A.a[0]?.t)
- $('info').textContent=(a.old?'Histórico • resolução limitada • ':'')+fmt(hz)+' Hz efetivos • '+A.events.length+' frenagens'
+ $('info').textContent=fmt(hz)+' Hz efetivos • '+A.events.length+' frenagens'
  $('lab').innerHTML=table({fuel:'Combustível inicial L',wear:'Pneus • fração média LMU',temp:'Pista °C',wet:'Umidade da pista'},A.a[0],B.a[0])
  let pre=document.createElement('pre')
  pre.textContent='Atual  /  referência\n'+[...new Set([...Object.keys(u),...Object.keys(v)])].map(k=>k+'   '+(u[k]??'—')+'  /  '+(v[k]??'—')).join('\n')
@@ -387,7 +370,6 @@ async function change(){
  await Promise.all([laps(true),laps(false)]);await load()
 }
 function option(s){return new Option('#'+s.id+' '+s.track+' • '+s.car+' • '+s.started_at.slice(0,10),s.id)}
-let anim
 function lesson(){
  let c=$('lesson').getContext('2d'),d=+$('delay').value,r=+$('ramp').value
  $('ms').value=d+' ms • '+r+' ms'
@@ -396,12 +378,6 @@ function lesson(){
   let t=x*2-230-d,b=Math.max(0,Math.min(1,t/r,(1500-d-t)/360))
   return [x,115-90*[Math.max(0,1-x/115),b,b*(.62+.26*Math.sin(t/50)*Math.exp(-t/280))][i]]
  }),['#36dcb6','#ff829e','#71afff'][i])
- cancelAnimationFrame(anim)
- if($('lesson').offsetWidth){
-  let x=performance.now()/4%900
-  line(c,[[x,0],[x,125]],'#ffffff')
-  anim=requestAnimationFrame(lesson)
- }
 }
 async function syncMode(write=false){
  let input=$('dynamicMode')
@@ -415,13 +391,19 @@ async function syncMode(write=false){
   }else state=await get('dynamics/mode')
   input.checked=state.enabled
   $('modeStatus').textContent=state.enabled?'Ligada':'Desligada'
-  $('modeStatus').style.color=state.enabled?'#36dcb6':'#a6bbd1'
+  $('modeStatus').style.color=state.enabled?'#ffad64':'#a6bbd1'
+  $('openHud').disabled=!state.enabled
+  if(write&&!state.enabled){
+   const api=parent.pywebview?.api
+   if(api?.close_dynamics)api.close_dynamics().catch(()=>{})
+  }
  }catch{
   if(write)input.checked=!input.checked
   $('modeStatus').textContent='Falha ao consultar ou salvar a preferência'
  }finally{input.disabled=false}
 }
 async function init(){
+ new ResizeObserver(mapTrack).observe($('map'))
  $('dynamicMode').onchange=()=>syncMode(true)
  await syncMode()
  for(let [k,[title,value]] of Object.entries(settings)){
@@ -442,17 +424,39 @@ async function init(){
   if(api?.open_dynamics)await api.open_dynamics(opt.width,opt.height,opt.x,opt.y)
   else window.open('/dynamics?live=1','hud','popup,width='+opt.width+',height='+opt.height+',left='+opt.x+',top='+opt.y)
  }
- $('delay').oninput=$('ramp').oninput=lesson;$('lesson').closest('details').ontoggle=lesson;lesson()
+ $('delay').oninput=$('ramp').oninput=lesson;$('lesson').closest('details').ontoggle=lesson
  for(let [k,title] of Object.entries({sid:'Sessão',lap:'Volta',refSid:'Referência',ref:'Volta'})){
   let el=document.createElement('select');el.id=k;$('pick').append(title,el)
  }
- sessions=(await get('sessions')).sessions
- if(!sessions.length){$('info').textContent='Aguardando a primeira sessão';return}
- $('sid').replaceChildren(...sessions.map(option))
- if(sessions.some(s=>s.id==params.get('id')))$('sid').value=params.get('id')
  $('sid').onchange=change;$('refSid').onchange=async()=>{await laps(false);await load()}
- $('ref').onchange=$('lap').onchange=load;$('refresh').onclick=change
+ $('ref').onchange=$('lap').onchange=load
+ $('refresh').onclick=()=>refreshSessions().catch(e=>$('info').textContent=e.message)
  $('turn').onchange=()=>focusEvent(A.events[$('turn').value]);$('reset').onclick=()=>focusEvent()
+ if(!$('dynamicMode').checked){
+  $('refresh').textContent='Consultar histórico'
+  $('info').textContent='Consulte voltas já gravadas sem ligar a captura.'
+  $('pick').hidden=$('map').hidden=$('map').nextElementSibling.hidden=true
+  $('turn').disabled=$('reset').disabled=true
+  return
+ }
+ await refreshSessions()
+}
+async function refreshSessions(){
+ let selected=$('sid').value||params.get('id')
+ sessions=await get('dynamics?sessions=1')
+ $('refresh').textContent='Atualizar'
+ $('sid').replaceChildren(...sessions.map(option))
+ $('pick').hidden=!sessions.length
+ if(!sessions.length){
+  ++token;A=B=null
+  $('info').textContent='Nenhuma volta com dinâmica gravada. Ative a captura, dirija e clique em Atualizar.'
+  $('map').hidden=$('map').nextElementSibling.hidden=true
+  $('turn').disabled=$('reset').disabled=true
+  $('plots').disposePlots?.()
+  for(let k of ['turn','plots','lab','report','notice','lap','refSid','ref'])$(k).replaceChildren()
+  return
+ }
+ if(sessions.some(s=>s.id==selected))$('sid').value=selected
  await change()
 }
 if(live){document.documentElement.className="overlay";document.body.className='pywebview-drag-region';$('app').hidden=true;$('hud').hidden=false;updateHud()}

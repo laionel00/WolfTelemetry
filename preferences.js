@@ -31,7 +31,7 @@
    side.querySelector('.sub').prepend(about)
    info.style.cssText='width:min(400px,80vw);padding:22px;border:1px solid #355168;border-radius:15px;background:#101f30;color:#edf6ff;line-height:1.6'
    info.innerHTML=`<form method="dialog" style="float:right"><button aria-label="${t('Fechar','Close')}">×</button></form>
-    <strong>Wolf Telemetry v3.0</strong>
+    <strong>Wolf Telemetry v4.3</strong>
     <p><a style="color:#61e5cb" target="_blank" rel="noopener noreferrer" href="https://github.com/laionel00/WolfTelemetry/issues/1">${t('Sugestões e comentários no GitHub','Feedback and suggestions on GitHub')} ↗</a></p>
     <details><summary style="cursor:pointer;color:#aacbf8">♡ ${t('Doar','Donate')} · Solana</summary>
     <input readonly aria-label="Solana" style="width:100%;box-sizing:border-box;margin:12px 0;font:12px Consolas,monospace" value="J9zLg47LgEG4FgovA89zWSz2P3GgQpEh8inR3BtN2VFJ">
@@ -62,26 +62,26 @@
     #displayPreferences [hidden],#displayPreferences[hidden]{display:none!important}
     #displayPreferences h1{margin:6px 0 18px}
     #displayPreferences h2{font-size:18px;margin:0 0 15px}
-    #displayPreferences .settingsCard{border:1px solid #2b455b;background:#102133;border-radius:15px;padding:clamp(14px,2vw,24px);margin-bottom:16px}
+    #displayPreferences .settingsCard{border:1px solid #3c414a;background:#1c2027;border-radius:15px;padding:clamp(14px,2vw,24px);margin-bottom:16px}
     #displayPreferences .settingsGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,195px),1fr));gap:14px}
     #displayPreferences label,#displayPreferences small{font-size:13px;color:#adc6d9;line-height:1.5}
     #displayPreferences select{margin-top:6px;width:100%;padding:10px}
-    #displayPreferences .usage{display:grid;gap:5px;background:#162c40;padding:14px;border-radius:10px}
+    #displayPreferences .usage{display:grid;gap:5px;background:#252931;padding:14px;border-radius:10px}
     #displayPreferences .usage b{font-size:22px;font-variant-numeric:tabular-nums}
-    #displayPreferences .usage:last-child b{color:#4be1bc}
-    #displayPreferences .choice{display:flex;align-items:flex-start;gap:12px;cursor:pointer;border:1px solid #34506a;padding:14px;border-radius:10px;background:#12283a}
-    #displayPreferences .choice:has(:checked){border-color:#38d4b0;background:#123632}
+    #displayPreferences .usage:last-child b{color:#ff902f}
+    #displayPreferences .choice{display:flex;align-items:flex-start;gap:12px;cursor:pointer;border:1px solid #474d57;padding:14px;border-radius:10px;background:#20242c}
+    #displayPreferences .choice:has(:checked){border-color:#ff902f;background:#291a11}
     #displayPreferences .choice b{display:block;color:#edf6ff;margin-bottom:4px;font-size:14px}
-    #displayPreferences .choice input{accent-color:#3be3bb;width:16px;height:16px;flex:none;margin:3px 0}
+    #displayPreferences .choice input{accent-color:#ff902f;width:16px;height:16px;flex:none;margin:3px 0}
     #displayPreferences .choice:last-child b{color:#ff9ca8}
     #displayPreferences output{display:block;margin:12px 0;line-height:1.55}
-    #displayPreferences .review{margin-top:16px;border-top:1px solid #354759}
+    #displayPreferences .review{margin-top:16px;border-top:1px solid #42454c}
     #displayPreferences .review input{width:128px;margin:8px 10px 8px 0}
     #displayPreferences .danger{color:#ffb6bc;border-color:#944c5a}
     #displayPreferences .danger:disabled{opacity:.5}
-    .side button.nav[aria-current=page]{border-color:#37dcb3;background:#13403b}
+    .side button.nav[aria-current=page]{border-color:#ff902f;background:#432918}
    </style>
-   <div class="eyebrow">WOLF TELEMETRY　/　3.0</div><h1></h1>
+   <div class="eyebrow">WOLF TELEMETRY　/　4.3</div><h1></h1>
    <form class="settingsCard"><div class="settingsGrid">
     <label>Idioma / Language<select name="lang"><option value="pt">Português</option><option value="en">English</option></select></label>
     <label><span></span><select name="speed"><option>km/h</option><option>mph</option></select></label>
@@ -271,6 +271,213 @@
      finally{this.disabled=false}
    }
  }
+ // Shared canvas renderer. Redraw traces on resize/zoom only, move DOM markers on inspection.
+ W.plotGroup=(root,{actual,reference,charts,lo,hi,initial,zoom,reset})=>{
+   root.disposePlots?.()
+   root.replaceChildren()
+   if(!document.getElementById('wolfPlotStyles')){
+     const style=document.createElement('style')
+     style.id='wolfPlotStyles'
+     style.textContent=`
+     .wtPlot{--focus:#ff902f;--surface:#111419;--muted:#b4bfcd;background:#191c21;border:1px solid #3b4049;border-radius:10px;padding:14px;margin:12px 0;font-variant-numeric:tabular-nums}
+     .wtPlot:focus-within{border-color:var(--focus)}
+     .wtPlot .wtTop,.wtPlot .wtKeys,.wtPlot .wtSample,.wtTools{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px}
+     .wtTools{font-size:13px;color:#bbc5d4}
+     .wtTools span{margin-right:auto}
+     .wtTools button:disabled{opacity:.55;cursor:default}
+     .wtTools button{font:600 13px Segoe UI,sans-serif;padding:5px 11px}
+     .wtTop{justify-content:space-between}
+     .wtTop b{font-size:15px;line-height:1.4}
+     .wtTop b:before{content:'';display:inline-block;height:12px;width:4px;background:var(--focus);margin-right:9px;transform:skew(-15deg)}
+     .wtPos{color:#ffaf65;font-size:13px;font-weight:600}
+     .wtKeys{margin:8px 0 10px;color:var(--muted);font-size:12px}
+     .wtKeys .wtSample{gap:7px}
+     .wtSample i{display:block;background:var(--ink);height:9px;width:9px;border-radius:50%}
+     .wtSample b,.wtSample em{font:600 13px Consolas,monospace;color:#f6f7fa;min-width:7.5ch}
+     .wtSample em{color:var(--muted)}
+     .wtSample b:before,.wtSample em:before{content:'';display:inline-block;width:16px;border-top:2px solid var(--ink);margin:0 5px 3px 0}
+     .wtSample em:before{border-top-style:dashed;opacity:.85}
+     .wtGraph{position:relative;background:var(--surface);border-radius:6px;overflow:hidden}
+     .wtGraph canvas{display:block;width:100%;height:148px;touch-action:pan-y;cursor:crosshair;outline-offset:-2px}
+     .wtGraph canvas:focus-visible{outline:2px solid var(--focus)}
+     .wtPlot small{display:block;margin-top:6px;font-size:13px;color:var(--muted)}
+     .wtPointer,.wtBand{position:absolute;pointer-events:none;top:12px;bottom:28px}
+     .wtBand{background:#ff902f24;border-inline:1px solid #ff902f}
+     .wtPointer{width:1px;background:var(--focus)}
+     .wtPointer:before{content:'';position:absolute;left:-4px;top:-4px;border:5px solid transparent;border-top-color:var(--focus)}
+     .wtPointer i{position:absolute;left:0;transform:translate(-50%,-50%);width:10px;height:10px;border:2px solid #101317;border-radius:50%;box-shadow:0 0 0 1px #fff9}
+     .wtPlot [hidden]{display:none!important}
+     @media(max-width:540px){.wtPlot{padding:10px}.wtPlot .wtKeys{gap:5px 12px}.wtGraph canvas{height:137px}}
+     `
+     document.head.append(style)
+   }
+   const add=(parent,tag,cls='',text='')=>{
+     const el=document.createElement(tag)
+     el.className=cls;el.textContent=text;parent.append(el);return el
+   }
+   const finite=Number.isFinite,span=hi-lo||1,clamp=d=>Math.min(hi,Math.max(lo,d))
+   const format=(n,digits)=>finite(n)?n.toFixed(digits):'—'
+   const sorted=rows=>rows.slice().sort((a,b)=>a.d-b.d)
+   const sets=[sorted(actual),sorted(reference)],compare=reference.length>0
+   const nearest=(rows,d)=>{
+     let i=0,j=rows.length
+     while(i<j){const mid=(i+j)>>1;if(rows[mid].d<d)i=mid+1;else j=mid}
+     return i&&(!rows[i]||d-rows[i-1].d<=rows[i].d-d)?rows[i-1]:rows[i]
+   }
+   let cursor=clamp(initial??sets[0][0]?.d??lo),pinned=false,frame=0,drag=null
+   const views=[],paint=new Map()
+   const size=new ResizeObserver(entries=>entries.forEach(entry=>paint.get(entry.target)?.()))
+   root.disposePlots=()=>{size.disconnect();cancelAnimationFrame(frame);delete root.disposePlots}
+   const tools=add(root,'div','wtTools')
+   const legend=t('Linha contínua · Atual','Solid · Current')+(compare?t('　 ┄ Referência','　 ┄ Reference'):'')
+   add(tools,'span','',legend+t('　 |　 Clique para fixar · Arraste para ampliar · ← → para navegar','　 |　 Click to pin · Drag to zoom · ← → to navigate'))
+   const unpin=add(tools,'button','',t('Soltar cursor','Unpin cursor'))
+   unpin.disabled=true
+   unpin.onclick=()=>{pinned=false;inspect(cursor)}
+   add(tools,'button','',t('Volta inteira','Full lap')).onclick=reset
+   function inspect(d){
+     cancelAnimationFrame(frame)
+     cursor=clamp(d);unpin.disabled=!pinned
+     const [a,b]=sets.map(rows=>{
+       const point=nearest(rows,cursor)
+       return point&&Math.abs(point.d-cursor)<=15?point:null
+     })
+     for(const view of views)view(a,b)
+   }
+   for(const chart of charts){
+     const {title,series,binary}=chart
+     const box=add(root,'div','wtPlot'),top=add(box,'div','wtTop')
+     add(top,'b','',title)
+     const position=add(top,'span','wtPos')
+     let min=Infinity,max=-Infinity
+     for(const rows of sets)for(const row of rows)for(const {key} of series){
+       const v=row[key]
+       if(finite(v)){min=Math.min(min,v);max=Math.max(max,v)}
+     }
+     if(!finite(min)||(chart.ignoreZero&&min===0&&max===0)){
+       add(box,'small','',chart.empty||t('Sem amostras deste canal no trecho.','No samples in this section.'))
+       continue
+     }
+     if(chart.range){min=Math.min(min,chart.range[0]);max=Math.max(max,chart.range[1])}
+     if(min===max){min-=1;max+=1}
+     const formatValue=v=>binary?(v===1?t('Ativo','On'):v===0?t('Inativo','Off'):'—'):format(W.display(series[0].key,v),chart.precision??2)
+     const keys=add(box,'div','wtKeys'),graph=add(box,'div','wtGraph'),canvas=add(graph,'canvas')
+     const band=add(graph,'div','wtBand'),pointer=add(graph,'div','wtPointer')
+     band.hidden=true
+     if(chart.note)add(box,'small','',chart.note)
+     const fields=series.map(s=>{
+       const field=add(keys,'span','wtSample')
+       field.style.setProperty('--ink',s.color)
+       add(field,'i');add(field,'span','',s.name)
+       const marker=add(pointer,'i');marker.style.background=s.color
+       return {marker,value:add(field,'b'),ref:compare?add(field,'em'):null}
+     })
+     let w,h,left,right,bottom
+     const x=d=>left+(right-left)*(d-lo)/span
+     const y=v=>bottom-(bottom-12)*(v-min)/(max-min)
+     const distance=ev=>clamp(lo+(ev.offsetX-left)/(right-left)*span)
+     function draw(){
+       w=canvas.clientWidth;h=canvas.clientHeight
+       if(!w||!h)return
+       const scale=Math.min(devicePixelRatio||1,2)
+       canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale)
+       const c=canvas.getContext('2d')
+       c.scale(scale,scale);c.font='12px "Segoe UI",sans-serif';c.fillStyle='#aeb9c8'
+       const ticks=binary?2:3,precision=max-min<.1?3:max-min<2?2:max-min<20?1:0
+       const labels=Array.from({length:ticks},(_,i)=>{
+         const v=max-(max-min)*i/(ticks-1)
+         return binary?String(v):format(W.display(series[0].key,v),precision)
+       })
+       left=Math.max(58,...labels.map(val=>Math.ceil(c.measureText(val).width)+17))
+       right=w-13;bottom=h-28
+       c.textAlign='right'
+       labels.forEach((val,i)=>{
+         const py=12+(bottom-12)*i/(ticks-1)
+         c.fillText(val,left-9,py+4)
+         c.fillStyle='#343a44';c.fillRect(left,py,right-left,1);c.fillStyle='#aeb9c8'
+       })
+       const n=Math.max(1,Math.min(8,Math.floor((right-left)/104)))
+       for(let i=0;i<=n;i++){
+         const d=lo+i*span/n,px=x(d)
+         c.fillStyle='#252b34';c.fillRect(px,12,1,bottom-12)
+         c.textAlign=i===0?'left':i===n?'right':'center'
+         c.fillStyle='#aeb9c8';c.fillText(format(d,span<12?1:0)+' m',px,h-8)
+       }
+       c.lineJoin='round';c.lineCap='round'
+       for(const index of [1,0]){
+         c.setLineDash(index?[6,5]:[]);c.lineWidth=index?1.7:2.2;c.globalAlpha=index ? .76 : 1
+         for(const {key,color} of series){
+           c.beginPath();c.strokeStyle=color
+           let prev=null,previousDistance
+           for(const row of sets[index]){
+             const v=row[key]
+             if(!finite(v)){prev=null;continue}
+             const px=x(row.d),py=y(v)
+             if(prev===null||row.d-previousDistance>30)c.moveTo(px,py)
+             else{if(binary)c.lineTo(px,prev);c.lineTo(px,py)}
+             prev=py;previousDistance=row.d
+           }
+           c.stroke()
+         }
+       }
+       sync()
+     }
+     function sync(){
+       if(!w)return
+       pointer.style.left=x(cursor)+'px'
+       band.hidden=!drag||Math.abs(cursor-drag.start)<=5
+       if(!band.hidden){
+         band.style.left=x(Math.min(cursor,drag.start))+'px'
+         band.style.width=Math.abs(x(cursor)-x(drag.start))+'px'
+       }
+     }
+     views.push((a,b)=>{
+       position.textContent=(pinned?t('Fixado · ','Pinned · '):'')+format(cursor,1)+' m'+(a?.phase?' · '+a.phase:'')
+       sync()
+       series.forEach(({key},i)=>{
+         const {marker,value,ref}=fields[i],v=a?.[key]
+         value.textContent=formatValue(v)
+         if(ref)ref.textContent=formatValue(b?.[key])
+         marker.hidden=!finite(v)
+         if(!marker.hidden)marker.style.top=100*(max-v)/(max-min)+'%'
+       })
+       canvas.setAttribute('aria-valuenow',cursor.toFixed(2))
+       canvas.setAttribute('aria-valuetext',position.textContent+' '+fields.map((f,i)=>series[i].name+' '+f.value.textContent+(f.ref?' / '+f.ref.textContent:'')).join(', '))
+     })
+     canvas.tabIndex=0;canvas.setAttribute('role','slider')
+     canvas.setAttribute('aria-label',title);canvas.setAttribute('aria-valuemin',lo);canvas.setAttribute('aria-valuemax',hi)
+     canvas.onkeydown=ev=>{
+       const step=(ev.shiftKey?10:1)*Math.min(1,span/100)
+       const targets={ArrowLeft:cursor-step,ArrowRight:cursor+step,ArrowUp:cursor+step,ArrowDown:cursor-step,Home:lo,End:hi}
+       if(ev.key==='Escape'){pinned=false;inspect(cursor)}
+       else if(ev.key==='Enter'){pinned=!pinned;inspect(cursor)}
+       else if(finite(targets[ev.key])){ev.preventDefault();pinned=true;inspect(targets[ev.key])}
+     }
+     canvas.onpointerdown=ev=>{
+       if(ev.button!==0||!ev.isPrimary)return
+       canvas.setPointerCapture(ev.pointerId)
+       drag={start:distance(ev),cursor}
+     }
+     canvas.onpointermove=ev=>{
+       if(!ev.isPrimary||(pinned&&!drag))return
+       const d=distance(ev)
+       cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>inspect(d))
+     }
+     canvas.onpointercancel=()=>{
+       if(!drag)return
+       const d=drag.cursor;drag=null;inspect(d)
+     }
+     canvas.onpointerup=ev=>{
+       if(!drag||!ev.isPrimary)return
+       const d=distance(ev),{start}=drag
+       drag=null
+       if(Math.abs(x(d)-x(start))>4&&Math.abs(d-start)>5)zoom(Math.min(d,start),Math.max(d,start))
+       else{pinned=!pinned;inspect(d)}
+     }
+     paint.set(canvas,draw);size.observe(canvas)
+   }
+   inspect(cursor)
+ }
  function cursor(){
    const bar=document.createElement('div')
    bar.style.cssText='position:fixed;pointer-events:none;z-index:99999;width:1px;background:#fff9cb;box-shadow:0 0 3px #000;display:none'
@@ -278,7 +485,7 @@
    const hide=()=>bar.style.display='none'
    document.addEventListener('pointermove',e=>{
      const el=e.target.closest('canvas:not(#map),svg:not(#wolfTraceSvg)')
-     if(!el||el.closest('#plots,#wolfSyncChart')||el.clientWidth<100)return hide()
+     if(!el||el.closest('#plots,#wolfSyncChart,#chart,#overlayPage,#lesson')||el.clientWidth<100)return hide()
      const r=el.getBoundingClientRect()
      Object.assign(bar.style,{display:'block',top:r.top+'px',left:e.clientX+'px',height:r.height+'px'})
    },{passive:true})

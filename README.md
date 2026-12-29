@@ -1,9 +1,11 @@
-# Wolf Telemetry 3.0
+# Wolf Telemetry 4.3
+
+O overlay de Integridade agora tem ícones, cores por nível de dano e um modo avançado com desenho do carro. [Veja as novidades da 4.3](NOTAS-4.3.md).
 
 Versão de testes para Le Mans Ultimate no Windows x64. Requer Microsoft Edge WebView2.
 
-- [Baixar instalador](https://github.com/laionel00/WolfTelemetry/releases/download/v3.0.0/WolfTelemetry-Setup-3.0.exe) e iniciar pelo menu Iniciar.
-- [Baixar ZIP portátil](https://github.com/laionel00/WolfTelemetry/releases/download/v3.0.0/WolfTelemetry-Portable-3.0.zip), extrair em uma pasta nova com permissão de escrita e abrir WolfTelemetry.exe.
+- [Baixar instalador 4.3](https://github.com/laionel00/WolfTelemetry/releases/download/v4.3.0/WolfTelemetry-Setup-4.3.exe) e iniciar pelo menu Iniciar.
+- [Baixar ZIP portátil 4.3](https://github.com/laionel00/WolfTelemetry/releases/download/v4.3.0/WolfTelemetry-Portable-4.3.zip), extrair em uma pasta nova com permissão de escrita e abrir WolfTelemetry.exe.
 
 Os dois pacotes criam o banco vazio no primeiro uso em uma pasta nova. Atualizar na mesma pasta preserva os dados existentes. Feche outras versões antes de abrir.
 

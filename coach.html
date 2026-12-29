@@ -2,25 +2,25 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Wolf Racing Coach</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#ebf6ff;font:14px/1.5 "Segoe UI",sans-serif;background:#09131f;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;color:#ebf6ff;font:14px/1.5 "Segoe UI",sans-serif;background:#111317;color-scheme:dark}
 header,nav,.line{display:flex;align-items:center;flex-wrap:wrap;gap:9px}header{justify-content:space-between}
 h1,h2,h3,p{margin:4px 0 10px}h1{font-size:27px}h2{font-size:18px}h3{font-size:15px}
-small,p,summary,label{color:#aac4da}small{font-size:12px}strong,.good{color:#48e6bf}.bad{color:#ff828c}
-.eyebrow{font-size:11px;letter-spacing:2.5px;color:#4ce2bf;font-weight:700}
-section,article,details{border:1px solid #29435b;border-radius:14px;padding:16px;background:#0e2031;margin:12px 0}
-article{background:#11283c;margin:0;min-width:0}summary{cursor:pointer;font-weight:600}
-button,select,input{font:inherit;color:inherit;background:#152c41;padding:8px 11px;border-radius:8px;border:1px solid #395a74;max-width:100%}
-button{cursor:pointer;font-weight:600}button:hover,button.active{border-color:#32dcb9;color:#48e6bf;background:#123c40}
-.primary{background:#39dab7;color:#072220;border-color:#39dab7}
+small,p,summary,label{color:#aac4da}small{font-size:12px}strong,.good{color:#ff902f}.bad{color:#ff828c}
+.eyebrow{font-size:11px;letter-spacing:2.5px;color:#ff902f;font-weight:700}
+section,article,details{border:1px solid #3b4049;border-radius:14px;padding:16px;background:#1a1e25;margin:12px 0}
+article{background:#20252d;margin:0;min-width:0}summary{cursor:pointer;font-weight:600}
+button,select,input{font:inherit;color:inherit;background:#252931;padding:8px 11px;border-radius:8px;border:1px solid #4e545f;max-width:100%}
+button{cursor:pointer;font-weight:600}button:hover,button.active{border-color:#ff902f;color:#ffae6d;background:#432918}
+.primary{background:#ff902f;color:#291a11;border-color:#ff902f}
 .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:12px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px}
-.grid label{display:flex;flex-direction:column;gap:4px}input[type=checkbox]{accent-color:#3de1bf;width:17px;height:17px;vertical-align:middle}
+.grid label{display:flex;flex-direction:column;gap:4px}input[type=checkbox]{accent-color:#ff902f;width:17px;height:17px;vertical-align:middle}
 #items{max-height:370px;overflow:auto;margin-top:10px}#items button{width:100%;text-align:left;display:grid;grid-template-columns:1fr auto;margin-top:5px}
 small{display:block;font-weight:400;overflow-wrap:anywhere}#status{min-height:25px;margin-top:10px;color:#ffcd78}
 #stats{margin:12px 0;word-break:break-word}.metric{font-size:24px;font-weight:bold;font-variant-numeric:tabular-nums}
-.scroll{overflow:auto}table{border-collapse:collapse;font-variant-numeric:tabular-nums;white-space:nowrap}td,th{padding:7px 10px;border-bottom:1px solid #29445d;text-align:right}th{color:#9fbed7}
-canvas{width:100%;background:#081622;border-radius:10px}pre{white-space:pre-wrap;overflow-wrap:anywhere}
-#cards article{border-left:3px solid #48e6bf}#cards article.loss{border-left-color:#ff7887}
+.scroll{overflow:auto}table{border-collapse:collapse;font-variant-numeric:tabular-nums;white-space:nowrap}td,th{padding:7px 10px;border-bottom:1px solid #3b414b;text-align:right}th{color:#9fbed7}
+canvas{width:100%;background:#111419;border-radius:10px}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+#cards article{border-left:3px solid #ff902f}#cards article.loss{border-left-color:#ff7887}
 #actions{margin:12px 0}#search{flex:1;min-width:125px}#alertList label{padding:6px}
 </style>
 <header><div><div class="eyebrow">WOLF / RACING COACH</div><h1>Voltas de Referência</h1></div><button id="refresh">Atualizar</button></header>
@@ -49,9 +49,8 @@ canvas{width:100%;background:#081622;border-radius:10px}pre{white-space:pre-wrap
 <section><h2>Comparar com a referência ativa</h2><div class="line"><select id="target"></select><button id="run" class="primary">Comparar</button><label><input id="auto" checked type="checkbox"> Seguir última volta</label></div>
 <p>Para medir progresso em relação a uma volta fixa, selecione-a na biblioteca. Se a volta analisada for a melhor, o relatório automático usa a próxima referência compatível, quando disponível.</p></section>
 <div id="results" hidden>
-<div id="summary" class="cols"></div><section><h2>Distância na pista · m</h2>
-<p><span style="color:#64b3ff">━ Velocidade</span>　<span class="bad">━ Freio</span>　<span style="color:#ffc35a">━ ABS</span>　┄ Referência</p>
-<canvas id="chart" width="1200" height="310"></canvas><small id="readout">Mova o cursor sobre o gráfico para ler os canais.</small></section>
+<div id="summary" class="cols"></div><h2>Distância na pista · m</h2>
+<div id="chart"></div>
 <h2>Maiores perdas por trecho</h2><p>Δ positivo indica tempo perdido. Curvas numeradas por detecção. Os trechos analisados podem deixar retas de fora.</p><div class="cols" id="cards"></div>
 <section><h2>Frenagens · atual e referência</h2><p>Tempos em s, velocidades em km/h, ângulos em °. Trail a partir do início estimado do esterço. Trava estimada por slip. O traço indica sinal ausente.</p><div class="scroll"><table id="events"></table></div></section>
 </div></div>
@@ -170,24 +169,19 @@ for(const b of document.querySelectorAll('[data-page]'))b.onclick=()=>{
 }
 
 function chart(r){
- const canvas=$('chart'),ctx=canvas.getContext('2d'),w=canvas.width,h=canvas.height,L=r.meta.length
- ctx.clearRect(0,0,w,h);ctx.font='16px Segoe UI';ctx.fillStyle='#9dbad6';ctx.strokeStyle='#21384d';ctx.setLineDash([])
- for(let i=0;i<10;i++){const x=i*w/10;ctx.fillText(Math.round(i*L/10)+' m',x+3,h-6);ctx.fillRect(x,h-30,1,4)}
- for(const [rows,ref] of [[r.actual,false],[r.baseline,true]]){
-  ctx.setLineDash(ref?[7,6]:[]);ctx.lineWidth=2
-  for(const [index,color,base,scale] of [[2,'#64b3ff',150,.4],[1,'#ff687d',275,90],[3,'#ffc35a',174,14]]){
-   ctx.strokeStyle=ref?'#eef7ff':color;ctx.beginPath();let gap=true
-   for(const a of rows){if(a[index]==null){gap=true;continue}ctx[gap?'moveTo':'lineTo'](a[0]/L*w,base-scale*a[index]);gap=false}
-   ctx.stroke()
-  }
+ const points=rows=>rows.map(([d,brake,v,abs])=>({d,brake:brake==null?null:brake*100,v,abs:abs==null?null:Number(abs)}))
+ const actual=points(r.actual),reference=points(r.baseline)
+ const charts=[
+   {title:'Velocidade · km/h',series:[{name:'Velocidade',key:'v',color:'#72bdff'}],precision:1},
+   {title:'Freio · %',series:[{name:'Freio',key:'brake',color:'#ff829e'}],range:[0,100],precision:1},
+   {title:'ABS',series:[{name:'ABS',key:'abs',color:'#ffbd58'}],binary:true,range:[0,1]}
+ ]
+ function render(lo=0,hi=r.meta.length){
+   const within=row=>row.d>=lo&&row.d<=hi
+   Wolf.plotGroup($('chart'),{actual:actual.filter(within),reference:reference.filter(within),
+     charts,lo,hi,zoom:render,reset:()=>render()})
  }
- canvas.onmousemove=e=>{
-  const d=e.offsetX/canvas.clientWidth*L
-  $('readout').textContent=num(d)+' m · '+[r.actual,r.baseline].map(rows=>{
-   const p=rows.find(p=>p[0]>=d)||rows.at(-1)
-   return num(Wolf.speed(p[2]))+' km/h · freio '+(p[1]==null?'—':num(p[1]*100))+'%'
-  }).join(' / ')
- }
+ render()
 }
 const metrics={at:'Relógio',duration:'Freando (s)',start:'Início m',end:'Fim m',entry:'Entrada',final:'Final',low:'Mín.',distance:'Dist. m',decel:'Pico g',mean:'Média g',rise:'Até pico',peak:'Pedal %',turn:'Esterço %',trail:'Trail s',intensity:'Trail %',abs:'ABS s',percent:'ABS %',turning_abs:'ABS virando s',lock:'Trava? s',delay:'Até acelerar',yaw:'Yaw entrada °/s',rotation:'Yaw pico °/s',map:'ABS mapa'}
 async function run(){

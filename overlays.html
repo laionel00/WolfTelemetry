@@ -1,78 +1,85 @@
 <style>
-#overlayPage .hudGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(225px,1fr));gap:10px}
-#overlayPage article{border:1px solid #30485d;border-radius:14px;background:#112236;padding:9px}
-#overlayPage article:has(> label > input:checked){border-color:#31c8ab;background:#112c37}
+#overlayPage article{border:1px solid #40454d;border-radius:14px;background:#1e2229;padding:9px}
+#overlayPage article:has(> label > input:checked){border-color:#ff902f;background:#29211d}
 #overlayPage label,.hudBar{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .hudBar{flex-wrap:wrap;margin:18px 0}
-#overlayPage :is(input[type=checkbox],.hudPalette input[type=radio]){appearance:none;width:36px;height:20px;border-radius:15px;background:#445467;cursor:pointer;padding:3px;border:0}
+#overlayPage :is(input[type=checkbox],.hudPalette input[type=radio]){appearance:none;width:36px;height:20px;border-radius:15px;background:#50545b;cursor:pointer;padding:3px;border:0}
 #overlayPage :is(input[type=checkbox],.hudPalette input[type=radio]):before{display:block;content:'';height:14px;width:14px;border-radius:50%;background:white}
-#overlayPage :is(input[type=checkbox],.hudPalette input[type=radio]):checked{background:#109e84}
-#overlayPage input:checked:before{transform:translateX(16px)}
-#overlayPage input[type=range]{width:45%;padding:0;accent-color:#30d8b6}
+#overlayPage :is(input[type=checkbox],.hudPalette input[type=radio]):checked{background:#ff902f}
+#overlayPage input:checked:before{background:#16171a;transform:translateX(16px)}
+#overlayPage input[type=range]{width:45%;padding:0;accent-color:#ff902f}
 #overlayPage article{display:flex;flex-direction:column}
-#overlayPage .hudConfigure{margin-top:auto;width:100%;border:1px solid #507592;background:#172e43;color:#deefff;display:flex;gap:8px;align-items:center;justify-content:center}
-#overlayPage .hudConfigure:hover,#overlayPage .hudConfigure:focus-visible{border-color:#36e1b5;background:#194242}
-#overlayPage .hudTools,#hudDialog{background:#102133;border:1px solid #324e65;border-radius:15px;padding:16px;color:#edf6ff}
+#overlayPage .hudConfigure{margin-top:auto;width:100%;border:1px solid #494d56;background:#272b33;color:#deefff;display:flex;gap:8px;align-items:center;justify-content:center}
+#overlayPage .hudConfigure:hover,#overlayPage .hudConfigure:focus-visible{border-color:#ff902f;background:#41291a}
+#overlayPage .hudTools,#hudDialog{background:#1c2027;border:1px solid #444953;border-radius:15px;padding:16px;color:#edf6ff}
 #overlayPage .hudTools{margin-bottom:16px}
 #overlayPage .hudBar{margin:0;justify-content:flex-start;flex-wrap:wrap;gap:8px}
 #overlayPage .hudGroup{display:flex;gap:8px;flex-wrap:wrap}
 #overlayPage .hudGroup:last-child{margin-left:auto}
-#overlayPage #hudCount{padding:5px 10px;border-radius:16px;background:#153e40;color:#61e8cc;font-size:13px}
-#overlayPage #hudLock,#overlayPage #hudApply{background:#36dcb6;border:1px solid #36dcb6;color:#06231f;font-weight:700}
+#overlayPage #hudCount{padding:5px 10px;border-radius:16px;background:#432918;color:#ff902f;font-size:13px}
+#overlayPage #hudLock,#overlayPage #hudApply{background:#ff902f;border:1px solid #ff902f;color:#291a11;font-weight:700}
 #overlayPage #hudSearch{flex:1;min-width:120px}
 #overlayPage #hudStatus{font-size:13px;color:#abbed0;margin:10px 0 14px}
-#overlayPage .hudFilters{border-top:1px solid #30485d;padding-top:14px}
+#overlayPage .hudFilters{border-top:1px solid #40454d;padding-top:14px}
 #overlayPage .hudTitle{margin-bottom:14px;gap:10px}
 #overlayPage .hudTitle h1{margin:0}
-#overlayPage .hudGrid{grid-template-columns:repeat(auto-fit,minmax(min(225px,100%),1fr))}
 #hudDialog{width:min(460px,94vw);max-height:90vh;box-sizing:border-box;box-shadow:0 22px 70px #0009;overflow:hidden}
 #hudDialog::backdrop{background:#030a14bf;backdrop-filter:blur(3px)}
 #hudDialog form{display:flex;flex-direction:column;max-height:calc(90vh - 36px);margin:0}
 #hudDialog header,#hudDialog footer{display:flex;align-items:center;justify-content:space-between;gap:10px}
 #hudDialog h2{margin:0;font-size:19px}
-#hudDialog footer{justify-content:flex-end;padding-top:14px;border-top:1px solid #324e65}
+#hudDialog footer{justify-content:flex-end;padding-top:14px;border-top:1px solid #444953}
 #hudDialog #hudFields{overflow:auto;padding:0 10px 12px 0;margin-top:12px}
 #hudDialog label{font-size:14px;margin:9px 0}
 #hudDialog small{color:#aac0d3;line-height:1.5}
 #hudDialog output{width:45px;text-align:right}
-#hudDialog fieldset{background:#0d1b2b}
-#hudDialog legend{color:#5be5c8;padding:0 6px}
+#hudDialog fieldset{background:#181b20}
+#hudDialog legend{color:#ff902f;padding:0 6px}
 @media(max-width:850px){#overlayPage .hudGroup:last-child{margin-left:0}#overlayPage .hudTools{padding:12px}}
-.hudDemo{display:grid;place-content:center;text-align:center;white-space:pre;height:72px;background:#081523;border-radius:9px;color:#50e2bd;font:bold 20px/1.4 Consolas;margin-bottom:10px}
+.hudDemo{display:grid;place-items:center;height:118px;margin-bottom:13px;border:1px solid #34373f;border-radius:6px;background:radial-gradient(#ffffff0e 1px,transparent 1px) center/12px 12px,#0e1014}
+.hudDemo svg{height:106px;width:100%;font:bold 14px Consolas,monospace}
+#overlayPage .hudTitle h1:before{content:"";display:inline-block;width:23px;height:.78em;background:repeating-linear-gradient(90deg,#ff902f 0 5px,transparent 5px 9px);transform:skew(-21deg);margin-right:12px}
+#overlayPage .hudGrid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(min(254px,100%),1fr))}
+#overlayPage article{padding:13px;border-radius:10px;background:#191c22;border-color:#383c45}
+#overlayPage article:hover{border-color:#767e8b}
+#overlayPage article label{font-size:15px}
+#overlayPage article p{font-size:13px;min-height:40px;color:#b6bfce;margin:7px 0 15px}
+#overlayPage .hudTools,#hudDialog{border-radius:10px;background:#191c22}
+#overlayPage .hudConfigure{border-radius:6px;font-weight:600}
+@media(prefers-reduced-motion:reduce){#overlayPage input[type=checkbox]::before{transition:none}}
 #overlayPage p{line-height:1.5}
-#overlayPage article p{font-size:13px;min-height:40px;margin:6px 0}
 #hudDialog header{cursor:move;touch-action:none;user-select:none}
 #hudDialog header h2:before{content:'⠿';color:#86abc7;margin-right:9px}
-#hudVehicle{background:#0b1928;border:1px solid #34506a;border-radius:10px;padding:12px;margin:0 0 12px}
+#hudVehicle{background:#15181e;border:1px solid #474d57;border-radius:10px;padding:12px;margin:0 0 12px}
 #hudVehicle strong,#hudVehicle small{display:block;overflow-wrap:anywhere}
-#hudVehicle strong{color:#52e3c1;margin:4px 0}
+#hudVehicle strong{color:#ff902f;margin:4px 0}
 #hudDialog .rpmRow{display:grid;grid-template-columns:55px minmax(40px,1fr) 78px 52px;gap:5px}
 #hudDialog .rpmRow input{width:100%;min-width:0;margin:0;padding:5px;box-sizing:border-box}
-#hudDialog .rpmRow output{color:#52e3c1}
+#hudDialog .rpmRow output{color:#ff902f}
 #hudDialog [hidden]{display:none!important}
-#hudDialog .traceRow{display:flex;align-items:center;gap:5px;border-bottom:1px solid #30485d;padding:4px 0}
+#hudDialog .traceRow{display:flex;align-items:center;gap:5px;border-bottom:1px solid #40454d;padding:4px 0}
 #hudDialog .traceRow label{flex:1;margin:0;font-size:13px}
 #hudDialog .traceRow button{padding:4px 9px}
 #hudDialog .traceRow span{color:#90abc4;cursor:grab}
-#hudDialog .traceRow.dragOver{border-top:2px solid #36dcb6}
+#hudDialog .traceRow.dragOver{border-top:2px solid #ff902f}
 #hudDialog .discRow{display:grid;grid-template-columns:1fr 190px 44px;align-items:center;gap:6px;font-size:13px;margin:9px 0}
 #hudDialog .discRow div{display:flex;align-items:center;justify-content:center;gap:4px;white-space:nowrap}
 #hudDialog .discRow input[type=number]{width:67px;min-width:0;padding:6px 4px;box-sizing:border-box;text-align:center}
 @media(max-width:420px){#hudDialog .discRow{grid-template-columns:1fr 44px}#hudDialog .discRow span{grid-column:1/-1}}
-#hudDialog .heatRow{display:grid;grid-template-columns:minmax(72px,1fr) 70px 70px 44px;gap:8px;align-items:center;text-align:center;border-bottom:1px solid #284052;padding:5px 0;font-size:13px}
+#hudDialog .heatRow{display:grid;grid-template-columns:minmax(72px,1fr) 70px 70px 44px;gap:8px;align-items:center;text-align:center;border-bottom:1px solid #373b43;padding:5px 0;font-size:13px}
 #hudDialog .heatRow>span:first-child{text-align:left}
 #hudDialog .heatRow input{width:100%;min-width:0;padding:6px 2px;text-align:center;box-sizing:border-box}
-#hudDialog .heatHead{color:#87daca;font-size:12px;font-weight:600}
+#hudDialog .heatHead{color:#ffbb80;font-size:12px;font-weight:600}
 #hudDialog .heatRow .edge{color:#88a1b9}
 @media(max-width:390px){#hudDialog .heatRow{grid-template-columns:1fr 54px 54px 35px;gap:3px}}
 #overlayPage :is(input[type=checkbox],.hudPalette input[type=radio]){touch-action:none;flex:none;box-sizing:border-box}
 #overlayPage input[type=checkbox]::before{transition:transform .12s}
 #overlayPage input[type=checkbox].sliding::before{transition:none;transform:translateX(var(--offset))}
-#hudDialog .switchGroup{border:1px solid #34506a;border-radius:10px;margin:12px 0;padding:4px 12px}
+#hudDialog .switchGroup{border:1px solid #474d57;border-radius:10px;margin:12px 0;padding:4px 12px}
 .hudSwatch{display:flex;gap:3px;margin-left:auto}
 .hudSwatch i{width:12px;height:12px;border-radius:4px}
 #hudFilter{display:flex;gap:4px;flex-wrap:wrap}
-#hudFilter button[aria-pressed=true]{background:#16463f;color:#77f8d7;border-color:#36dcb6}
+#hudFilter button[aria-pressed=true]{background:#432918;color:#ffbb80;border-color:#ff902f}
 </style>
 <script>
 const hudCatalog={
@@ -90,7 +97,7 @@ const hudCatalog={
  brakes:['Discos de freio','432°  439°\n379°  386°','Temperatura, tendência, média e pico por disco.'],
  tyres:['Pneus','88°  93°\n84°  89°','Composto, temperatura e modo avançado por roda.'],
  engine:['Temperaturas do motor','ÓLEO 104°\nÁGUA  89°','Aquecimento e resfriamento por volta do óleo e da água.'],
- damage:['Integridade','Aero   100%\nPneus   90%','Aero, lataria, suspensão e pneus. Requer REST para dados completos.'],
+ damage:['Integridade','','Veja a integridade por componente ou no desenho do carro.'],
  weather:['Tempo','22° 21° 20° 19°\n10% 20% 45% 60%','Previsão, temperatura da pista, umidade e aderência.'],
  fuel:['Combustível','7,54 L/v  9,17% EV\nAbastecer 18,4 L','Consumo, energia virtual e abastecimento estimado até a chegada.']
 }
@@ -105,7 +112,7 @@ if(Wolf.prefs.lang==='en'){
   trace:'Up to 11 channels in custom order, from 2 to 60 seconds.',
   lift:'Coasting, TC and ABS activity.', delta:'Time and speed vs session or all-time best.',
   brakes:'Disc temperatures, trends, averages and peaks.', tyres:'Compound, temperature and detailed wheel view.',
-  engine:'Oil and water temperature trends per lap.', damage:'Aero, body, suspension and tyres. Full data requires REST.',
+  engine:'Oil and water temperature trends per lap.', damage:'See remaining health by component or on a car diagram.',
   weather:'Forecast, track temperature, wetness and grip.', fuel:'Fuel usage, virtual energy and estimated refuelling.'
  }
  for(const [key,row] of Object.entries(hudCatalog)){
@@ -116,6 +123,85 @@ for(const [key,row] of Object.entries(hudCatalog)){
  if(Wolf.prefs.speed==='mph')row[1]=row[1].replace(/([0-9.]+) km\/h/g,(_,v)=>Wolf.speed(+v).toFixed(v.includes('.')?1:0)+' mph')
  if(['engine','brakes','tyres','weather'].includes(key))row[1]=row[1].replace(/(\d+)°/g,(_,v)=>Math.round(Wolf.temp(+v))+'°')
 }
+function hudPreview(key,demo){
+ const orange='#ff902f',white='#f6f7fb',grey='#aeb9ca',rail='#343c48',green='#42dda6',red='#ff6179',blue='#6cbcff'
+ const en=Wolf.prefs.lang==='en'
+ const text=(x,y,value,size=14,color=white)=>`<text x="${x}" y="${y}" fill="${color}" font-size="${size}">${value}</text>`
+ const rect=(x,y,w,h,color,r=2)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${color}"/>`
+ const line=(d,color,w=2)=>`<path d="${d}" stroke="${color}" stroke-width="${w}" fill="none"/>`
+ const ring=(r,color,w=1)=>`<circle cx="100" cy="50" r="${r}" stroke="${color}" stroke-width="${w}" fill="none"/>`
+ const repeat=(n,f)=>Array.from({length:n},(_,i)=>f(i)).join('')
+ const temps=demo.match(/\d+°/g)
+ const speed=demo.match(/\d+ (?:km\/h|mph)/)?.[0]
+ const rows=data=>data.map(([title,v,n,c],i)=>{
+   const y=50+(i-(data.length-1)/2)*28
+   return text(35,y+4,title,12,grey)+rect(66,y-5,74,10,rail)+rect(66,y-5,74*n,10,c)+text(167,y+5,v)
+ }).join('')
+ let body=''
+ switch(key){
+ case 'radar':
+   body=ring(45,grey)+ring(24,rail)+line('M55 50H145M100 5V95',rail,1)+rect(95,40,10,20,white)+rect(115,20,10,20,orange)+rect(77,58,10,20,blue)+line('M104 5Q124 7 136 23',orange,3)
+   break
+ case 'network':
+   body=repeat(4,i=>rect(15+i*6,61-i*6,4,6+i*6,i===3?rail:orange))+text(76,40,'LMU · ms',12,grey)+text(76,66,179,24,orange)+line('M116 31V69',rail)+text(155,40,'FPS',12,grey)+text(155,66,120,24)
+   break
+ case 'gear':
+   body=repeat(14,i=>rect(17+12*i,14,9,7,i<10?orange:rail))+rect(18,29,57,57,orange,6)+text(46,75,5,50,'#121417')+text(132,63,speed.split(' ')[0],36)+text(133,81,speed.split(' ')[1],13,grey)
+   break
+ case 'wheel':
+   body=ring(40,grey,6)+'<g transform="rotate(26 100 50)">'+line('M60 46L100 55L140 46M100 55V90',grey,6)+rect(96,6,8,9,orange)+'</g>'+rect(72,37,56,26,'#111419')+text(100,56,'+26°',18,orange)
+   break
+ case 'pedals': body=rows([[en?'B':'F','40%',.4,red],[en?'T':'A','80%',.8,green]]);break
+ case 'damage':{
+   const opt=hudConfig?.damage||{},map=opt.advanced
+   const parts=[
+     ['aero','Aero',100,green,'M1 5H12L15 2M1 8H10M1 11H7'],
+     ['body',en?'Body':'Lataria',75,'#ffcc55','M1 12V8L4 4H12L15 8V12ZM2 8H14M4 10H6M10 10H12'],
+     ['suspension','Susp.',36,red,'M8 0V3M3 3H13L3 6L13 9L3 12H13M8 12V16'],
+     ['tyres',en?'Tyres':'Pneus',62,orange,'M15 8A7 7 0 1 1 1 8A7 7 0 1 1 15 8M11 8A3 3 0 1 1 5 8A3 3 0 1 1 11 8']
+   ].filter(([id])=>opt['show_'+id]!==false)
+   if(!parts.length){body=text(100,55,en?'All hidden':'Tudo oculto',13,grey);break}
+   if(map){
+     body=line('M16 10Q32 3 48 10L52 29L49 65L53 86Q32 94 11 86L15 65L12 29Z',grey)+
+       line('M19 37Q32 30 45 37L41 49H23ZM23 64H41L45 76H19Z',blue)+rect(9,87,46,4,grey)
+     for(const [i,x,y] of [[0,6,21],[1,50,21],[2,6,65],[3,50,65]]){
+       if(opt.show_tyres!==false)body+=rect(x,y,8,17,i===2?orange:green)
+       if(opt.show_suspension!==false)body+=rect(x<30?15:39,y+6,10,5,i===1?red:green)
+     }
+     if(opt.show_body!==false)body+=line('M41 5L51 15M51 5L41 15','#ffcc55',3)
+   }
+   parts.forEach(([,name,pct,color,path],i)=>{
+     const y=50+(i-(parts.length-1)/2)*24,x=map?69:28
+     if(!map)body+='<g transform="translate(5 '+(y-8)+')">'+line(path,color,1.6)+'</g>'
+     body+=text(x+25,y+4,name,12)+rect(x+56,y-3,96-x,6,rail)+rect(x+56,y-3,(96-x)*pct/100,6,color)+text(177,y+5,pct+'%',14,color)
+   })
+   break
+ }
+ case 'engine': body=rows([[en?'OIL':'ÓLEO',temps[0],.8,orange],[en?'WATER':'ÁGUA',temps[1],.62,blue]]);break
+ case 'brakes':case 'tyres':case 'analyzer':{
+   const disc=key==='brakes',abs=key==='analyzer'
+   body=line('M100 24V76M72 27H128M72 73H128',rail,4)+rect(92,34,16,32,rail,6)
+   body+=repeat(4,i=>{
+     const x=i%2?148:52,y=i<2?27:73,c=abs?red:i<2?orange:blue
+     return rect(x-29,y-17,58,34,'#202631',disc?17:6)+text(x,y+5,abs?['74%','73%','56%','55%'][i]:temps[i],16)+
+       (disc?`<ellipse cx="${x}" cy="${y}" rx="29" ry="17" fill="none" stroke="${c}" stroke-width="2"/>`:rect(x+(i%2?24:-28),y-13,4,26,c))
+   })
+   if(abs)body+=text(100,54,'ABS',12,orange)
+   break
+ }
+ case 'corner': body=rect(12,22,54,56,orange,6)+text(39,58,'C3',26,'#101217')+text(131,32,en?'BRAKE IN':'FREIO EM',12,grey)+text(131,61,'62 m',28)+text(131,79,speed,13);break
+ case 'trace':case 'live':
+   body=repeat(4,i=>line('M12 '+(37+i*15)+'h176',rail,1))+line('M12 80H45L51 38L64 39L88 63L98 80H188',red)+line('M12 39H30L43 80H105L116 69L123 71L151 38H188',green)
+   body+=key==='live'?text(100,24,'Δ −0,238 s',18,green)+'<path d="M12 75H39L47 36H61L91 77H111L160 44H188" stroke="#fff" stroke-dasharray="4 3" fill="none"/>':text(55,24,en?'BRAKE':'FREIO',12,red)+text(141,24,en?'THROTTLE':'ACEL.',12,green)
+   break
+ case 'lift':body=repeat(9,i=>rect(12+i*20,29,16,13,green))+text(100,71,en?'COASTING':'ROLANDO',21);break
+ case 'delta':body=text(100,40,'−0,238 s',28,green)+rect(15,51,170,6,rail)+rect(100,51,59,6,green)+line('M100 46V62',white)+text(100,82,demo,16);break
+ case 'weather':body=repeat(4,i=>text(31+i*46,26,'+'+i*5+'m',11,grey)+text(31+i*46,51,temps[i],17)+rect(14+i*46,60,34,4,rail)+rect(14+i*46,60,[4,7,15,21][i],4,blue)+text(31+i*46,81,[10,20,45,60][i]+'%',12,blue));break
+ case 'fuel':body=text(100,23,en?'REFUEL':'ABASTECER',12,grey)+text(100,54,'18,4 L',30,orange)+repeat(16,i=>rect(13+i*11,62,9,6,i<11?orange:rail))+text(100,86,en?'7.54 L/lap · 9.17% EV':'7,54 L/v · 9,17% EV',12);break
+ }
+ return `<svg aria-hidden="true" viewBox="0 0 200 100" text-anchor="middle">${body}</svg>`
+}
+
 let hudConfig, hudSaving=Promise.resolve()
 const hudSignals={abs:'Ativação do ABS',tc:'Ativação do TC',brake:'Freio',throttle:'Acelerador',slip:'Patinagem',lock:'Travamento',clutch:'Embreagem',ffb:'FFB',steer:'Direção',speed:'Velocidade',balance:'Diferença de ângulo de deriva'}
 const discPalettes={
@@ -259,6 +345,12 @@ function panelOptions(k,item){
  const toggle=(id,name)=>`<label>${name}<input type="checkbox" data-field="${id}" ${item[id]?'checked':''}></label>`
  const range=(id,name,min,max,suffix)=>`<label>${name}<input type="range" data-field="${id}" data-unit="${suffix}" min="${min}" max="${max}" value="${item[id]}"><output>${item[id]}${suffix}</output></label>`
  const en=Wolf.prefs.lang==='en'
+ if(k==='damage')return toggle('advanced',en?'Advanced mode · car diagram':'Modo avançado · desenho do carro')+
+   '<small>'+(en?'Normal mode uses icons. The diagram shows each tyre and suspension corner. The body marker indicates the last impact.':'O modo normal usa ícones. O desenho mostra pneus e suspensão por roda. A marca na lataria indica o último impacto.')+'</small>'+
+   '<fieldset class="switchGroup"><legend>'+(en?'Visible components':'Componentes visíveis')+'</legend>'+
+   toggle('show_aero',en?'Aerodynamics':'Aerodinâmica')+toggle('show_body',en?'Bodywork':'Lataria')+
+   toggle('show_suspension',en?'Suspension':'Suspensão')+toggle('show_tyres',en?'Tyres':'Pneus')+'</fieldset>'+
+   '<small>'+(en?'Remaining health goes from green (100%) to red (0%). A dash means no data. Aero and suspension require LMU REST.':'A integridade restante vai de verde (100%) a vermelho (0%). Um traço indica falta de dados. Aerodinâmica e suspensão exigem a API REST do LMU.')+'</small>'
  if(k==='radar'){
   const classes={hyper:'Hypercar / LMDh',lmp2:'LMP2',lmp3:'LMP3',gt3:'LMGT3 / GT3',gte:'GTE',other:en?'Other classes':'Outras classes'}
   return toggle('nearby_only',en?'Show only when a car is in range':'Mostrar só quando houver carro no alcance')+
@@ -292,16 +384,28 @@ function panelOptions(k,item){
  if(k==='fuel')return `<fieldset class="switchGroup"><legend>Quando mostrar o painel</legend>
  ${toggle('near_end','Perto do fim da sessão')}
  <label>Voltas restantes<input type="number" required min="0.01" step="0.01" style="width:95px" data-field="end_at" value="${item.end_at??3}"></label>
- ${toggle('low_tank','Pouco combustível no tanque')}
+ ${toggle('low_tank','Baixa autonomia (combustível ou EV)')}
  <label>Autonomia em voltas<input type="number" required min="0.01" step="0.01" style="width:95px" data-field="tank_at" value="${item.tank_at??3}"></label>
  <small>Desligue os dois para mostrar sempre na pista. Com ambos ligados, basta atingir um limite. Os limites também valem em edição. Para posicionar o painel antes do aviso, desligue os dois temporariamente. Na garagem, todos ficam ocultos.</small>
+ </fieldset><fieldset class="switchGroup"><legend>Estratégia de abastecimento</legend>
+ ${toggle('critical','Alerta de parada necessária')}
+ <label>Limite em voltas<input data-field="critical_at" type="number" min=".01" max="100" step=".01" required value="${item.critical_at}"></label>
+ ${['critical','early'].map(id=>` ${id==='early' ? toggle('early','Parada estratégica antecipada')+range('tank_percent','Tanque após a parada',0,100,'%')+'<small id="fuelLiters"></small><small>O aviso aparece quando você pode parar na próxima volta e terminar sem outra parada, incluindo as voltas de segurança. Com NRG, 100% usa o combustível para consumir toda a energia, limitado pela capacidade do tanque. Sem NRG, 100% corresponde ao tanque cheio.</small>':''}
+ <label>Mensagem<input type="text" required maxlength="56" data-field="${id}_text"></label>
+ <label>Fundo<input type="color" data-field="${id}_bg" value="${item[id+'_bg']}"></label>
+ <label>Texto<input type="color" data-field="${id}_fg" value="${item[id+'_fg']}"></label>
+ <div id="${id}Preview" style="padding:10px 2px;text-align:center;border-radius:6px;font:bold 13px Consolas;overflow-wrap:anywhere"></div>`).join('')}
+ ${range('banner_font','Fonte das placas',8,32,' px')}
+ ${range('banner_alpha','Opacidade das placas',1,100,'%')}
+ ${toggle('above','Placas acima do painel (desligado, abaixo)')}
  </fieldset><fieldset class="switchGroup"><legend>Cálculo até a chegada</legend>
  ${toggle('use_leader','Usar ritmo do líder')}
  <small id="projectionHint"></small>
  ${toggle('fuel_only','Mostrar somente combustível')}
  <small>Sem consumo de energia virtual disponível, o Wolf já oculta esses dados automaticamente.</small>
  ${toggle('last','Usar a última volta')}
- <small>Desligado usa a média do LMU ou, se indisponível, até 10 voltas medidas pelo Wolf. A última volta só entra após uma volta completa sem boxes ou abastecimento.</small>
+ <small>Com a parada antecipada ligada, o Wolf usa a média das últimas 5 voltas válidas. Até completar 5, o consumo é provisório e só o alerta crítico pode aparecer.</small>
+ <small>Desligado usa até 5 voltas válidas recentes. O LMU fornece a estimativa inicial. A última volta só entra após uma volta completa sem boxes ou abastecimento.</small>
  <p style="padding:10px;border-left:3px solid #ffbd56;background:#243244;color:#ffe2a9;font-size:13px"><b>Prova por tempo + 1 volta?</b> Coloque 1 em Voltas de segurança para cobrir a volta extra, inclusive se você liderar. O Wolf não soma essa volta automaticamente.</p>
  <label>Voltas de segurança<input id="reserveText" required placeholder="Ex.: 1/2" style="width:135px;font-size:16px" type="text"></label>
  <input type="range" aria-label="Voltas de segurança" style="width:100%" min="0" max="5" step="0.25" id="reserveSlider"><input id="reserveValue" type="hidden" data-field="safety">
@@ -314,7 +418,7 @@ function panelOptions(k,item){
  ${toggle('track','Temperatura da pista')}${toggle('wet','Umidade do traçado')}${toggle('grip','Aderência')}
  <small id="weatherError" role="alert"></small></fieldset>
  <small>A previsão usa a API REST. A aderência indica o nível de borracha informado pelo LMU. A umidade representa a água no traçado.</small>`
- if(k==='tyres')return '<fieldset class="switchGroup"><legend>Visão dos pneus</legend>'+toggle('advanced','Modo avançado')+'<small>Três zonas de superfície, pressão em kPa, carcaça (CARC.) e média da camada interna (INT.). A barra mostra borracha restante. %/v e v indicam consumo por volta e voltas estimadas. O cálculo usa até cinco voltas válidas sem boxes ou saídas de pista.</small></fieldset>'+thermalOptions(k,item,toggle)
+ if(k==='tyres')return '<fieldset class="switchGroup"><legend>Visão dos pneus</legend>'+toggle('show_wear_percent','Mostrar porcentagem de vida')+'<small>A barra continua visível sem a porcentagem.</small>'+toggle('advanced','Modo avançado')+'<small>Três zonas de superfície, pressão em kPa, carcaça (CARC.) e média da camada interna (INT.). A barra mostra borracha restante. %/v e v indicam consumo por volta e voltas estimadas. O cálculo usa até cinco voltas válidas sem boxes ou saídas de pista.</small></fieldset>'+thermalOptions(k,item,toggle)
  if(k==='engine')return thermalOptions(k,item,toggle)
  if(k==='brakes')return toggle('stats','Mostrar média e pico da frenagem')+brakeOptions(item)
  if(k==='delta')return `<fieldset class="switchGroup"><legend>Mostrar no painel</legend>
@@ -327,6 +431,13 @@ function panelOptions(k,item){
  if(k!=='trace')return ''
  const keys=[...new Set([...(item.channels||[]),...Object.keys(hudSignals)])]
  return range('seconds','Duração',2,60,' s')+range('width','Largura',206,960,' px')+
+ toggle('show_wheels',Wolf.prefs.lang==='en'?'Show wheel history':'Mostrar histórico das rodas')+
+ `<small style="display:grid;gap:3px;margin:0 0 10px">${[
+ ['#3de0a1','Frenagem normal','Normal braking'],
+ ['#ffcf56','Deslizamento ou menor pressão relativa com ABS','Slip or relatively lower pressure during ABS'],
+ ['#ff455b','Provável travamento','Likely wheel lock'],
+ ['#8293a2','Sem frenagem ou dados insuficientes','No braking or insufficient data']
+ ].map(([color,pt,en])=>`<span><span aria-hidden="true" style="color:${color}">●</span> ${Wolf.prefs.lang==='en'?en:pt}</span>`).join('')}</small>`+
  `<small>Arraste as linhas ou use as setas. Marque ao menos um sinal. Patinagem, travamento e deriva são estimativas.</small>
  <fieldset style="border:1px solid #34506a;border-radius:10px;margin:12px 0"><legend>Filtro de ABS</legend>
  ${range('abs_ms','Duração mínima',0,300,' ms')}${range('abs_brake','Freio mínimo',0,100,'%')}
@@ -427,9 +538,9 @@ async function showOverlays(){
   const match=entries.filter(([k,[title]])=>title.toLowerCase().includes($('hudSearch').value.toLowerCase())&&(filter==='all'||hudConfig[k].on===(filter==='on')))
   $('hudGrid').innerHTML=match.map(([k,[title,demo,info]])=>{
    const item=hudConfig[k]
-   return `<article data-key="${k}"><div class="hudDemo">${demo}</div><label><b title="${title}">${Wolf.icons[k]} ${Wolf.prefs.icons==="only"?"":title}</b><input aria-label="${title}" type="checkbox" ${item.on?'checked':''}></label><p class="muted">${info}</p>
+   return `<article data-key="${k}"><div class="hudDemo">${hudPreview(k,demo)}</div><label><b title="${title}">${Wolf.icons[k]} ${Wolf.prefs.icons==="only"?"":title}</b><input aria-label="${title}" type="checkbox" ${item.on?'checked':''}></label><p class="muted">${info}</p>
     <button type="button" class="hudConfigure" aria-haspopup="dialog" aria-label="Configurar ${title}"><span aria-hidden="true">⚙</span> Configurar</button></article>`
-  }).join('')||'Nenhum painel encontrado.'
+  }).join('')||(Wolf.prefs.lang==='en'?'No overlays found.':'Nenhum painel encontrado.')
  }
  const dialog=$('hudDialog'), fields=$('hudFields')
  const header=dialog.querySelector('header')
@@ -510,6 +621,48 @@ async function showOverlays(){
    background.onchange()
   }
   if(k==='fuel'){
+   const field=id=>fields.querySelector('[data-field='+id+']')
+   let estimates
+   const refresh=()=>{
+    const target=Number(field('tank_percent').value)
+    const early=field('early').checked
+    field('last').disabled=early
+    const rate=estimates?.[!early&&field('last').checked?1:0]
+    const fmt=n=>n.toFixed(1).replace('.',',')
+    let hint='Aguardando dados do carro e do consumo.'
+    if(!target)hint='0% desativa o aviso antecipado.'
+    else if(rate?.full){
+     const liters=rate.full*target/100
+     hint='Saída dos boxes com '+fmt(liters)+' L'
+     if(rate.liters){
+      const laps=liters/rate.liters
+      if(rate.energy)hint+=' · '+fmt(laps*rate.energy)+'% NRG'
+      const reserve=Number($('reserveValue').value)
+      hint+=' · '+fmt(laps)+' voltas'
+      if(reserve)hint+=' · '+fmt(Math.max(0,laps-reserve))+' voltas livres após a reserva'
+     }
+    }
+    if(early&&target&&rate&&rate.valid_laps<5)hint='Estimativa provisória · '+rate.valid_laps+'/5 voltas válidas. '+hint
+    $('fuelLiters').textContent=hint
+    for(const id of ['early','critical']){
+     const preview=$(id+'Preview')
+     preview.textContent=field(id+'_text').value
+     Object.assign(preview.style,{background:field(id+'_bg').value,color:field(id+'_fg').value,
+      fontSize:field('banner_font').value+'px',opacity:field('banner_alpha').value/100})
+    }
+   }
+   for(const id of ['early_text','critical_text'])field(id).value=item[id]
+   const group=field('early').closest('fieldset')
+   group.addEventListener('input',refresh)
+   refresh()
+   field('last').addEventListener('change',refresh)
+   async function updateEstimate(){
+    try{estimates=await api.hud_vehicle(true)}catch{estimates=null}
+    if(!group.isConnected||!dialog.open)return
+    refresh()
+    setTimeout(()=>{if(group.isConnected&&dialog.open)updateEstimate()},5000)
+   }
+   updateEstimate()
    const leader=fields.querySelector('[data-field=use_leader]')
    const updateMode=()=>{
     $('projectionHint').textContent=leader.checked?
@@ -529,9 +682,11 @@ async function showOverlays(){
     $('reserveValue').value=n
     slider.max=Math.max(5,Math.ceil(n))
     slider.value=n
+    refresh()
    }
    slider.oninput=()=>{
     $('reserveValue').value=slider.value
+    refresh()
     input.value=slider.value.replace('.',',')
     input.setCustomValidity('')
    }
@@ -629,7 +784,7 @@ async function showOverlays(){
   if(dialog.dataset.key==='corner')item.yellow=fields.querySelector('input[name=cornerDistance]:checked').value
   for(const el of fields.querySelectorAll('[data-field]')){
    if(el.disabled)continue
-   item[el.dataset.field]=el.type==='checkbox'?el.checked:(el.type==='color'||el.tagName==='SELECT')?el.value:canonicalValue(el)
+   item[el.dataset.field]=el.type==='checkbox'?el.checked:(el.type==='text'||el.type==='color'||el.tagName==='SELECT')?el.value:canonicalValue(el)
   }
   dialog.close()
   saveHud()

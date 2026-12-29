@@ -76,12 +76,20 @@ def draw(canvas, scale, opt, cars, label, clear):
         return tuple(v*scale for v in points)
     def circle(r, **style):
         canvas.create_oval(*coords(center-r,center-r,center+r,center+r), **style)
-    circle(ring, fill="" if clear else "#131c28", outline="#65788e", width=max(1,scale))
+    circle(ring, fill="" if clear else "#17191f", outline="#65788e", width=max(1,scale))
     circle(ring/2, outline="#40556c", dash=(3,4))
+    if not clear:
+        for index in range(1,24):
+            if index % 6:
+                angle = math.pi*index/12
+                dx, dy = math.cos(angle), math.sin(angle)
+                canvas.create_line(*coords(center+98*dx,center+98*dy,
+                                           center+ring*dx,center+ring*dy),
+                                   fill="#707988",width=max(1,scale))
     for side in (-1,1):
         canvas.create_line(*coords(center+side*14,center,center+side*ring,center), fill="#43576e")
         canvas.create_line(*coords(center,center+side*26,center,center+side*ring), fill="#43576e")
-    canvas.create_polygon(*coords(118,17,113,24,123,24),fill="#ddeaff")
+    canvas.create_polygon(*coords(118,17,113,24,123,24),fill="#ff902f")
 
     half_w, half_h = max(4, unit*.98), max(8, unit*2.35)
     def car(cx,cy,angle,color):

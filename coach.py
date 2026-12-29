@@ -10,10 +10,10 @@ LIMITS = dict(t=(0,3600), d=(0,100000), v=(0,600), brake=(0,1), gas=(0,1),
               yaw=(-1500,1500), abs=(0,1), tc=(0,1), lock=(0,1), map=(0,255))
 
 
-def wheels(w, speed):
+def wheels(w, speed, load_available=True):
     ground = abs(w.mLongitudinalGroundVel)
     surface = abs(w.mRotation)*w.mStaticUndeflectedRadius*.01
-    valid = speed >= 15 and ground >= 3 and w.mTireLoad >= 100 and surface >= 0
+    valid = speed >= 15 and ground >= 3 and (not load_available or w.mTireLoad >= 100) and surface >= 0
     return dict(applied=w.mBrakePressure if 0 <= w.mBrakePressure <= 1 else None,
                 omega=w.mRotation if math.isfinite(w.mRotation) else None,
                 slip=surface/ground-1 if valid and w.mStaticUndeflectedRadius and math.isfinite(surface) else None)

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import ctypes
 import json
-import mmap
 import os
 import subprocess
 import sys
@@ -25,7 +24,7 @@ except ImportError:
 
 DESKTOP_UI = r"""
 <style>
-.desktop-recorder{margin:18px 0;padding:13px 10px;border-block:1px solid #263d52}
+.desktop-recorder{margin:18px 0;padding:13px 10px;border-block:1px solid #393e48}
 .desktop-recorder h2{margin:0 0 9px;font-size:13px;color:#dcebf6}
 .desktop-recorder-status{display:flex;align-items:center;gap:8px;min-height:34px;margin-bottom:8px;color:#a8c0d2;font-size:12px;line-height:1.45}
 .desktop-recorder-status i{width:9px;height:9px;flex:0 0 9px;border-radius:50%;background:#f5bf62;box-shadow:0 0 8px currentColor}
@@ -34,8 +33,8 @@ DESKTOP_UI = r"""
 .desktop-recorder-actions button{flex:1;padding:7px 5px!important;font-size:11px!important}
 .desktop-recorder-auto{display:flex;gap:7px;align-items:flex-start;margin-top:11px;color:#adc2d1;font-size:11px;line-height:1.45}
 .desktop-recorder-auto input{flex:0 0 15px;margin-top:1px}
-.desktop-system{width:420px;max-width:48vw;margin:0;padding:10px 12px;border:1px solid #263d52;border-radius:8px;background:rgba(13,28,44,.96)}
-.desktop-system h2{margin:0 0 7px;font-size:12px;color:#dcebf6}.desktop-system-status{display:flex;align-items:center;gap:8px;margin-bottom:7px;font-size:11px;color:#a8c0d2}.desktop-system-status i{width:8px;height:8px;border-radius:50%;background:#f5bf62;box-shadow:0 0 8px currentColor}.desktop-system-status.connected i{background:#36dcb6}.desktop-system-status.closed i{background:#fd7ea8}.desktop-system-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.desktop-metric{min-width:0;padding:7px 7px;background:#102136;border:1px solid #263d52;border-radius:6px}.desktop-metric span{display:block;color:#91aabd;font-size:9px}.desktop-metric strong{display:block;margin-top:3px;font-size:12px;color:#eff8ff}.desktop-metric.wide{grid-column:auto}
+.desktop-system{width:420px;max-width:48vw;margin:0;padding:10px 12px;border:1px solid #393e48;border-radius:8px;background:rgba(13,28,44,.96)}
+.desktop-system h2{margin:0 0 7px;font-size:12px;color:#dcebf6}.desktop-system-status{display:flex;align-items:center;gap:8px;margin-bottom:7px;font-size:11px;color:#a8c0d2}.desktop-system-status i{width:8px;height:8px;border-radius:50%;background:#f5bf62;box-shadow:0 0 8px currentColor}.desktop-system-status.connected i{background:#36dcb6}.desktop-system-status.closed i{background:#fd7ea8}.desktop-system-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.desktop-metric{min-width:0;padding:7px 7px;background:#22262e;border:1px solid #393e48;border-radius:6px}.desktop-metric span{display:block;color:#91aabd;font-size:9px}.desktop-metric strong{display:block;margin-top:3px;font-size:12px;color:#eff8ff}.desktop-metric.wide{grid-column:auto}
 @media(max-width:1050px){.desktop-system{width:360px;max-width:55vw}}
 .desktop-metric strong{white-space:nowrap;font-variant-numeric:tabular-nums}
 @media(max-width:1050px){.desktop-system{max-width:100%;width:420px}}
@@ -134,6 +133,11 @@ def background_supervisor_running() -> bool:
 
 
 class DesktopController:
+    def close_dynamics(self):
+        overlay = getattr(self, '_overlay', None)
+        if overlay:
+            overlay.destroy()
+
     def open_dynamics(self, width, height, x, y):
         if getattr(self, '_overlay', None):
             self._overlay.destroy()
@@ -161,22 +165,25 @@ class DesktopController:
         self.lock = threading.Lock()
         self.start_on_open = self._read_preference()
 
-    def hud_vehicle(self):
+    def hud_vehicle(self, fuel=False):
         if not self._lmU_connection_status()[0]:
             return None
         import wolf
         try:
             reader = wolf.LiveReader()
             try:
-                sample = reader.read(hud=True)
+                sample = reader.read(hud=('fuel' if fuel else 'gear',))
             finally:
                 reader.close()
         except (ValueError, OSError):
             return None
         if sample:
             sc = sample['game']['scoring']
+            if fuel:
+                from fuel_strategy import fuel_preview
+                return fuel_preview(self.data_dir/'fuel_strategy.jsonl',sample)
             return dict(model=sc['model'], limit=round(sc['limit'] or 0),
-                        gears=sc['max_gears'], entry=sample['car'])
+                        gears=sc['max_gears'], entry=sample['car'], capacity=sc.get('capacity'))
         return None
 
     def hud_settings(self, settings=None):
@@ -258,14 +265,8 @@ class DesktopController:
         if not game_running:
             return False, False
         try:
-            from pyLMUSharedMemory import lmu_data
-            shared_map = mmap.mmap(
-                -1,
-                ctypes.sizeof(lmu_data.LMULayout),
-                tagname=lmu_data.LMUConstants.LMU_SHARED_MEMORY_FILE,
-                access=mmap.ACCESS_READ,
-            )
-            shared_map.close()
+            import wolf
+            wolf.LiveReader().close()
             return True, True
         except (OSError, ImportError, AttributeError, TypeError, ValueError):
             return True, False
@@ -407,14 +408,8 @@ class DesktopController:
         connected = False
         if game_running:
             try:
-                from pyLMUSharedMemory import lmu_data
-                shared_map = mmap.mmap(
-                    -1,
-                    ctypes.sizeof(lmu_data.LMULayout),
-                    tagname=lmu_data.LMUConstants.LMU_SHARED_MEMORY_FILE,
-                    access=mmap.ACCESS_READ,
-                )
-                shared_map.close()
+                import wolf
+                wolf.LiveReader().close()
                 connected = True
             except (OSError, ImportError, AttributeError, TypeError, ValueError):
                 connected = False
@@ -569,16 +564,19 @@ def main() -> None:
     server.recording_active = recording_active
     server_thread = threading.Thread(target=server.serve_forever, daemon=True)
     server_thread.start()
+    stop_history = threading.Event()
+    history_thread = threading.Thread(target=dashboard.maintain_history,args=(db_path,stop_history),daemon=True)
+    history_thread.start()
 
     controller._url = f"http://127.0.0.1:{server.server_port}"
     webview.settings['ALLOW_DOWNLOADS'] = True
     window = webview.create_window(
-        "Wolf Telemetry v3.0 · Racing Coach",
+        "Wolf Telemetry v4.3 · Racing Coach",
         f"http://127.0.0.1:{server.server_port}",
         width=1440,
         height=920,
         min_size=(640, 480),
-        background_color="#0b1523",
+        background_color="#15171c",
         js_api=controller,
     )
     try:
@@ -606,6 +604,8 @@ def main() -> None:
             except (OSError, ValueError, subprocess.SubprocessError):
                 import logging
                 logging.exception("Wolf shutdown")
+        stop_history.set()
+        history_thread.join(timeout=3)
         server.shutdown()
         server.server_close()
         server_thread.join(timeout=3)

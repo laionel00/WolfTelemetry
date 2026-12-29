@@ -1,6 +1,6 @@
 """Wolf Telemetry v0.1.1 — recorder local do LMU. Python 3.10+ (Windows)."""
 from __future__ import annotations
-import argparse, ctypes, json, math, mmap, os, sqlite3, subprocess, sys, time
+import argparse, ctypes, json, math, os, sqlite3, subprocess, sys, time
 from datetime import datetime, timezone
 from pathlib import Path
 import dynamics
@@ -66,14 +66,46 @@ def game_running():
  p=subprocess.run(['tasklist','/FI','IMAGENAME eq Le Mans Ultimate.exe','/FO','CSV','/NH'],capture_output=True,text=True,errors='replace',timeout=4,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
  return 'Le Mans Ultimate.exe' in p.stdout
 
+class ReadOnlyMapping:
+ # mmap(-1, ..., tagname=...) can create LMU_Data during game startup.
+ def __init__(self, name, size):
+  from ctypes import c_void_p, c_uint32, c_int, c_wchar_p, c_size_t
+  kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+  kernel.OpenFileMappingW.argtypes=[c_uint32,c_int,c_wchar_p]
+  kernel.OpenFileMappingW.restype=c_void_p
+  kernel.MapViewOfFile.argtypes=[c_void_p,c_uint32,c_uint32,c_uint32,c_size_t]
+  kernel.MapViewOfFile.restype=c_void_p
+  kernel.CloseHandle.argtypes=[c_void_p]
+  kernel.UnmapViewOfFile.argtypes=[c_void_p]
+  self._unmap=kernel.UnmapViewOfFile
+  FILE_MAP_READ=4
+  handle=kernel.OpenFileMappingW(FILE_MAP_READ,False,name)
+  if not handle:raise ctypes.WinError(ctypes.get_last_error())
+  try:
+   self.address=kernel.MapViewOfFile(handle,FILE_MAP_READ,0,0,size)
+   if not self.address:raise ctypes.WinError(ctypes.get_last_error())
+  finally:
+   kernel.CloseHandle(handle)
+
+ def close(self):
+  if self.address:
+   self._unmap(self.address)
+   self.address=None
+
+ def __del__(self):
+  if getattr(self,'address',None):self.close()
+
 class LiveReader:
  def __init__(self):
   from pyLMUSharedMemory import lmu_data
   self.d=lmu_data
-  self.map=mmap.mmap(-1,ctypes.sizeof(lmu_data.LMULayout),tagname=lmu_data.LMUConstants.LMU_SHARED_MEMORY_FILE,access=mmap.ACCESS_READ)
+  self.map=ReadOnlyMapping(lmu_data.LMUConstants.LMU_SHARED_MEMORY_FILE,ctypes.sizeof(lmu_data.LMULayout))
  def read(self, dynamic=False, setup_span=None, hud=False, radar_range=0):
   # Snapshot separado do buffer compartilhado, evita referências mutáveis.
-  data=self.d.LMULayout.from_buffer_copy(self.map).data
+  if not self.map.address:raise ValueError("LMU mapping closed")
+  layout=self.d.LMULayout()
+  ctypes.memmove(ctypes.addressof(layout),self.map.address,ctypes.sizeof(layout))
+  data=layout.data
   scoring=data.scoring.scoringInfo
   cars=data.telemetry.telemInfo
   count=max(0,min(int(data.telemetry.activeVehicles),len(cars)))
@@ -91,30 +123,51 @@ class LiveReader:
      'sector':int(score.mSector),'lap_distance_m':n(score.mLapDist),
      'in_pits':bool(score.mInPits),'position':int(score.mPlace)} if score is not None else {})
   wheels={}
-  speed_plane=math.hypot(car.mLocalVel.x,car.mLocalVel.z)*3.6
+  panels=() if isinstance(hud,bool) else hud
+  coach_inputs=dynamic or hud is True or not {'live','corner','analyzer'}.isdisjoint(panels)
+  wheel_inputs=coach_inputs or 'trace' in panels
+  if wheel_inputs:
+   load_available = not hud or any(w.mTireLoad > 0 for w in car.mWheels)
+   speed_plane=math.hypot(car.mLocalVel.x,car.mLocalVel.z)*3.6
   for name,w in zip(WHEELS,car.mWheels):
    wheels[name]={
-    **coach.wheels(w,speed_plane),
     'surface_c':[n(v-273.15) for v in w.mTemperature],
     'carcass_c':n(w.mTireCarcassTemperature-273.15),
     'inner_layer_c':[n(v-273.15) for v in w.mTireInnerLayerTemperature],
     'optimal_c':n(w.mOptimalTemp),
     'pressure_kpa':n(w.mPressure),'wear_fraction':n(w.mWear),
-    'brake_c':n(w.mBrakeTemp),'ride_height_m':n(w.mRideHeight),
-    'suspension_deflection_m':n(w.mSuspensionDeflection),
-    'camber_live_deg':n(math.degrees(w.mCamber)), 'toe_live_deg':n(math.degrees(w.mToe)),
+    'flat':bool(w.mFlat),'detached':bool(w.mDetached),
+    'brake_c':n(w.mBrakeTemp),
    }
+   if wheel_inputs:
+    wheels[name].update(coach.wheels(w,speed_plane,load_available))
+   if dynamic:
+    wheels[name].update(ride_height_m=n(w.mRideHeight),
+     suspension_deflection_m=n(w.mSuspensionDeflection),
+     camber_live_deg=n(math.degrees(w.mCamber)),toe_live_deg=n(math.degrees(w.mToe)))
   scoring_fields.update(edge=n(getattr(score,'mTrackEdge',0)), lateral=n(getattr(score,'mPathLateral',0)),model=decode(car.mVehicleModel) or decode(car.mVehicleName),
     lap_seconds=n(scoring.mCurrentET-score.mLapStartET))
   scoring_fields.update(driver=decode(score.mDriverName),vehicle_class=decode(score.mVehicleClass),
    in_garage=bool(score.mInGarageStall),abs_map=int(car.mABS),tc_map=int(car.mTC),
-   yaw=n(math.degrees(car.mLocalRot.y)),compounds=[decode(car.mFrontTireCompoundName),decode(car.mRearTireCompoundName)],
+   compounds=[decode(car.mFrontTireCompoundName),decode(car.mRearTireCompoundName)],
    angle=n(car.mUnfilteredSteering*(car.mPhysicalSteeringWheelRange or setup_span or car.mVisualSteeringWheelRange)/2)
     if (car.mPhysicalSteeringWheelRange or setup_span or car.mVisualSteeringWheelRange)>0 else None)
+  # A coach HUD can request live inputs without enabling dynamic recording.
+  advanced={}
+  if coach_inputs:
+   scoring_fields['yaw']=n(math.degrees(car.mLocalRot.y))
+   advanced.update(g_lateral=n(car.mLocalAccel.x/9.80665),g_longitudinal=n(-car.mLocalAccel.z/9.80665))
+  if dynamic:
+   advanced.update(front_wing_height_m=n(car.mFrontWingHeight),g_vertical=n(car.mLocalAccel.y/9.80665),
+    front_downforce_n=n(car.mFrontDownforce),rear_downforce_n=n(car.mRearDownforce),
+    tyre_load_n=n(sum(w.mTireLoad for w in car.mWheels)),downforce_n=n(car.mFrontDownforce+car.mRearDownforce),
+    g_total=n(math.hypot(car.mLocalAccel.x,car.mLocalAccel.y,car.mLocalAccel.z)/9.80665))
   if hud:
    from hud_metrics import wheel_signals
    v=car.mLocalVel
-   spin,lock,balance,slide=wheel_signals(car,math.hypot(v.x,v.z)*3.6)
+   if hud is True or 'wheel' in panels or 'trace' in panels:
+    spin,lock,balance,slide=wheel_signals(car,math.hypot(v.x,v.z)*3.6)
+    scoring_fields.update(slip=spin,lock=lock,balance=balance,slide=slide)
    leader=next((v for v in scores if v.mPlace==1),None)
    if leader is not None:
     leader_pace=next((float(v) for v in (leader.mEstimatedLapTime,leader.mLastLapTime,leader.mBestLapTime) if 0<v<=3600),None)
@@ -122,15 +175,16 @@ class LiveReader:
      leader_completed=int(leader.mTotalLaps),leader_finished=leader.mFinishStatus==1)
    scoring_fields.update(vehicle_class=decode(score.mVehicleClass),in_garage=bool(score.mInGarageStall),realtime=bool(scoring.mInRealtime),
     estimated_lap=n(score.mEstimatedLapTime),best_lap=n(score.mBestLapTime),
-    finished=int(score.mFinishStatus) in (1,2,3),max_laps=int(scoring.mMaxLaps),capacity=n(car.mFuelCapacity),
+    under_yellow=bool(getattr(score,"mUnderYellow",False)),pit_distance=n(getattr(score,"mPitLapDist",0)),finished=int(score.mFinishStatus) in (1,2,3),max_laps=int(scoring.mMaxLaps),capacity=n(car.mFuelCapacity),
     session_elapsed=n(scoring.mCurrentET),session_end=n(scoring.mEndET),
     off_track=all(w.mSurfaceType in (2,3,4) for w in car.mWheels),
     compounds=[decode(car.mFrontTireCompoundName), decode(car.mRearTireCompoundName)],
-    compound_types=[int(w.mCompoundType) for w in car.mWheels],slip=spin,lock=lock,balance=balance,slide=slide,
+    compound_types=[int(w.mCompoundType) for w in car.mWheels],
     ffb=n(data.generic.FFBTorque) or 0,clutch=n(car.mUnfilteredClutch) or 0,max_gears=int(car.mMaxGears), rpm=n(car.mEngineRPM), limit=n(car.mEngineMaxRPM),
     speed_limiter=bool(car.mSpeedLimiterActive),
     angle=n(car.mUnfilteredSteering*car.mPhysicalSteeringWheelRange/2) if car.mPhysicalSteeringWheelRange>0 else None,
     visual_span=n(car.mVisualSteeringWheelRange),
+    impact=[n(-car.mLastImpactPos.x),n(car.mLastImpactPos.z)] if car.mLastImpactMagnitude>0 else None,
     body=1-sum(car.mDentSeverity)/16, flat=any(w.mFlat for w in car.mWheels))
   v=car.mLocalVel
   speed=(float(v.x)**2+float(v.y)**2+float(v.z)**2)**0.5*3.6
@@ -142,7 +196,7 @@ class LiveReader:
    'steering':n(car.mUnfilteredSteering),'gear':int(car.mGear),
    'fuel_l':n(car.mFuel),'abs_active':int(bool(car.mABSActive)),
    'tc_active':int(bool(car.mTCActive)),'brake_bias_front':n(1-car.mRearBrakeBias),
-   'wheels':wheels,'game':{'position_m':{'x':n(car.mPos.x),'y':n(car.mPos.y),'z':n(car.mPos.z)},'front_ride_height_m':n(car.mFrontRideHeight),'rear_ride_height_m':n(car.mRearRideHeight),'front_wing_height_m':n(car.mFrontWingHeight),'water_temp_c':n(car.mEngineWaterTemp),'oil_temp_c':n(car.mEngineOilTemp),'g_lateral':n(car.mLocalAccel.x/9.80665),'g_longitudinal':n(-car.mLocalAccel.z/9.80665),'g_vertical':n(car.mLocalAccel.y/9.80665),'front_downforce_n':n(car.mFrontDownforce),'rear_downforce_n':n(car.mRearDownforce),'tyre_load_n':n(sum(w.mTireLoad for w in car.mWheels)),'downforce_n':n(car.mFrontDownforce+car.mRearDownforce),'g_total':n(((car.mLocalAccel.x**2+car.mLocalAccel.y**2+car.mLocalAccel.z**2)**0.5)/9.80665),'virtual_energy':n(car.mVirtualEnergy),'session':int(scoring.mSession),'track_temp_c':n(scoring.mTrackTemp),
+   'wheels':wheels,'game':{'position_m':{'x':n(car.mPos.x),'y':n(car.mPos.y),'z':n(car.mPos.z)},'front_ride_height_m':n(car.mFrontRideHeight),'rear_ride_height_m':n(car.mRearRideHeight),'water_temp_c':n(car.mEngineWaterTemp),'oil_temp_c':n(car.mEngineOilTemp),**advanced,'virtual_energy':n(car.mVirtualEnergy),'session':int(scoring.mSession),'track_temp_c':n(scoring.mTrackTemp),
    'ambient_temp_c':n(scoring.mAmbientTemp),'rain_intensity':n(scoring.mRaining),'track_wetness':n(scoring.mAvgPathWetness),'track_grip_level':int(scoring.mTrackGripLevel),'cloud_coverage':int(scoring.mCloudCoverage),'fixed_setup':bool(scoring.mIsFixedSetup),'game_phase':int(scoring.mGamePhase), 'track_length_m':n(scoring.mLapDist),'scoring':scoring_fields}}
  def close(self):self.map.close()
 
@@ -180,7 +234,16 @@ class Recorder:
   if stamp-self.stamp<.009999:return
   self.stamp=stamp
   if (not self.panels and s.get('frame') is None) or stamp>=self.next_sample:
-   self.write(s,'LMU')
+   # Keep live HUD-only channels out of normal history.
+   base=s
+   if self.panels and s.get('frame') is None:
+    game=dict(s['game'])
+    for k in ('g_lateral','g_longitudinal'):game.pop(k,None)
+    game['scoring']=dict(game.get('scoring',{}))
+    for k in ('yaw','slip','lock','slide','balance','ffb','clutch'):game['scoring'].pop(k,None)
+    base=dict(s,game=game,wheels={name:{k:v for k,v in w.items() if k not in ('slip','applied','omega')}
+                                 for name,w in s['wheels'].items()})
+   self.write(base,'LMU')
    self.conn.commit();self.pending=0
    self.next_sample=stamp+self.interval-1e-6
   if self.panels and self.session_id:
@@ -291,7 +354,7 @@ def main():
  print('Wolf Telemetry 0.1.1 | DB:',args.db,'| Modo:', 'DEMO' if args.demo else 'LMU')
  try:
   rec.interval=1/args.hz
-  dynamic=False;next_mode=0;setup_span=None;span_car=None
+  dynamic=False;next_mode=next_dynamic_check=0;setup_span=None;span_car=None
   pool=ThreadPoolExecutor(max_workers=2);probe=poll=None;check=0;running=False
   until=time.monotonic()+args.seconds
   while True:
@@ -322,11 +385,14 @@ def main():
      rec.flush_overlays()
      panels=preferences.settings(args.db.parent).get("capture",[])
      if panels or rec.panels:rec.configure_panels(panels)
+    # While active, stop on the next read after the switch is turned off.
+    if dynamic or start>=next_dynamic_check:
+     next_dynamic_check=start+.5
      active=dynamics.enabled(args.db)
      if dynamic and not active:
       dynamics.flush(rec.conn,rec.session_id,rec.batch_lap,rec.batch)
      dynamic=active
-    try:sample=reader.read(dynamic,setup_span,hud=bool(rec.panels),
+    try:sample=reader.read(dynamic,setup_span,hud=rec.panels,
      radar_range=rec.readouts.config['radar']['radius'] if 'radar' in rec.panels else 0)
     except (ValueError,OSError,AttributeError,TypeError,IndexError) as e:
      print('Falha de leitura:',e);reader.close();reader=None;time.sleep(2);continue

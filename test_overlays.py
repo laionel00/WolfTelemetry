@@ -9,6 +9,29 @@ import wolf
 
 
 class Tests(unittest.TestCase):
+    def test_damage_values(self):
+        wheels = {key:dict(wear_fraction=.8) for key in wolf.WHEELS}
+        wheels['FR']['flat'] = True
+        totals, tyres, suspension = overlays.damage_values({},wheels,
+            dict(wearables=dict(body=dict(aero=-1),suspension=[0,.25,.5,None])))
+        self.assertEqual(tyres,[.8,0,.8,.8])
+        self.assertEqual(suspension,[1,.75,.5,None])
+        self.assertEqual(totals,dict(aero=None,body=None,suspension=.5,tyres=0))
+        self.assertEqual(overlays.health_color(0),'#ff4f5e')
+        self.assertEqual(overlays.health_color(1),'#37e597')
+
+    def test_damage_modes(self):
+        sample = wolf.mock(1)
+        sample['game']['scoring'].update(body=.75,impact=[.6,-2])
+        for advanced in (True,False):
+            opt = overlays.normalize(dict(damage=dict(advanced=advanced,show_tyres=False)))['damage']
+            panel = overlays.PanelReadout(overlays.panel_size('damage',opt)[0])
+            overlays.draw(panel,'damage',sample,[],None,{},True,opt)
+            self.assertIn('75%',panel.labels)
+            self.assertNotIn('Pneus',panel.labels)
+            self.assertEqual('!' in panel.labels,advanced)
+            self.assertIn('—',panel.labels)
+
     def test_draw(self):
         sample = wolf.mock(1)
         sample['game'].update(oil_temp_c=104,water_temp_c=89)
@@ -94,6 +117,37 @@ class Tests(unittest.TestCase):
         self.assertAlmostEqual(hist.estimate(0,.88)[1],44)
         hist.update(s,('H','H'))
         self.assertEqual(hist.estimate(0,1),(None,None))
+
+    def test_tyre_hp_threshold(self):
+        for level,color in ((.80,'#137653'),(.799,'#ffda32'),(.501,'#ffda32'),
+                            (.50,'#f58120'),(.251,'#f58120'),(.25,'#b33040'),(.01,'#b33040')):
+            canvas=MagicMock()
+            overlays.draw_tyre_life(canvas,1,0,0,76,level,{},MagicMock())
+            self.assertEqual(canvas.create_polygon.call_args.kwargs['fill'],color)
+
+    def test_remaining_tyre_percent(self):
+        s=wolf.mock(1)
+        for wheel,remain in zip(s["wheels"].values(),(1,.83,.42,0)):
+            wheel.update(wear_fraction=remain,carcass_c=None)
+        for advanced in (False,True):
+            opt=overlays.normalize({"tyres":{"advanced":advanced}})["tyres"]
+            c=MagicMock()
+            c.__getitem__.return_value=str(overlays.panel_size("tyres",opt)[0])
+            overlays.draw(c,"tyres",s,[],None,{},True,opt)
+            labels=[call.kwargs["text"] for call in c.create_text.call_args_list]
+            labels=[v for v,call in zip(labels,c.create_text.call_args_list) if call.kwargs.get('fill')!='#070a10']
+            self.assertEqual([v for v in labels if v.endswith("%")],["100%","83%","42%","0%"])
+            opt=overlays.normalize({'tyres':dict(opt,show_wear_percent=False)})['tyres']
+            c.reset_mock()
+            overlays.draw(c,'tyres',s,[],None,{},True,opt)
+            self.assertFalse(any(call.kwargs['text'].endswith('%') for call in c.create_text.call_args_list))
+            fills=[call.kwargs.get('fill') for call in c.create_polygon.call_args_list]
+            self.assertEqual(fills.count('#137653'),2)
+            self.assertEqual(fills.count('#f58120'),1)
+            self.assertNotIn('#b33040',fills)
+            self.assertTrue(any(call.kwargs.get('outline')=='#b33040' for call in c.create_polygon.call_args_list))
+        for invalid in (None,-1,1.2):
+            self.assertEqual(overlays.tyre_percent(invalid),"—")
 
     def test_overview(self):
         opt=overlays.normalize({'tyres':{'advanced':True}})['tyres']
@@ -258,6 +312,48 @@ class Tests(unittest.TestCase):
             x,y,r,b=call.args
             self.assertEqual((y+b)/2,115-92*rows[-1][1][i+2])
 
+    def test_missing_load_trace(self):
+        import coach
+        from types import SimpleNamespace
+        wheel=SimpleNamespace(mLongitudinalGroundVel=30,mRotation=-100,
+            mStaticUndeflectedRadius=30,mTireLoad=0,mBrakePressure=.4)
+        self.assertIsNone(coach.wheels(wheel,108)['slip'])
+        normal=coach.wheels(wheel,108,False)
+        s=dict(speed_kmh=108,brake=.9,abs_active=True,
+               wheels=dict(FL=normal,FR=dict(normal,applied=.2),RL=normal,RR=dict(normal,slip=-.91)))
+        self.assertEqual(overlays.wheel_states(s),(1,2,1,3))
+        s['abs_active']=False
+        self.assertEqual(overlays.wheel_states(s),(1,1,1,3))
+
+    def test_trace_wheel_switch(self):
+        on=overlays.normalize({})['trace']
+        off=overlays.normalize({'trace':dict(on,show_wheels=False)})['trace']
+        self.assertEqual(on['channels'],off['channels'])
+        self.assertEqual(overlays.panel_size('trace',on)[1]-overlays.panel_size('trace',off)[1],56)
+        self.assertFalse(overlays.normalize({'trace':off})['trace']['show_wheels'])
+        self.assertTrue(overlays.normalize({'trace':dict(on,channels=['brake'])})['trace']['show_wheels'])
+        c=MagicMock()
+        overlays.draw_trace(c,1,360,125,off,[(1,(0,)*len(overlays.CHANNELS)+(3,2,1,0))])
+        c.create_rectangle.assert_not_called()
+
+    def test_trace_wheels(self):
+        sample=wolf.mock(1)
+        sample['brake']=.7
+        for key,value in zip(('FL','FR','RL','RR'),(-.9,-.2,.02,None)):
+            sample['wheels'][key]['slip']=value
+        states=overlays.wheel_states(sample)
+        self.assertEqual(states,(3,2,1,0))
+        sample['brake']=0
+        self.assertEqual(overlays.wheel_states(sample),(0,0,0,0))
+        c=MagicMock()
+        opt=overlays.normalize({})['trace']
+        rows=[(1,(0,)*len(overlays.CHANNELS)+states)]
+        overlays.draw_trace(c,1,360,181,opt,rows)
+        self.assertEqual(c.create_rectangle.call_count,4)
+        colors=[call.kwargs['fill'] for call in c.create_line.call_args_list]
+        self.assertIn(overlays.WHEEL_COLORS[3],colors)
+        self.assertIn(overlays.WHEEL_COLORS[2],colors)
+
     def test_brake_zones(self):
         opt=overlays.normalize({})['brakes']
         for t,k in [(249,'cold'),(250,'warm'),(349,'warm'),(350,'ideal'),(600,'ideal'),(601,'hot'),(690,'hot'),(691,'over')]:
@@ -400,7 +496,8 @@ class Tests(unittest.TestCase):
             s.update(lap=1+i//10,elapsed=i,fuel_l=70-.3*i+(10 if i>=23 else 0))
             s['game']['virtual_energy']=1-.004*i
             strategy.observe(s)
-        self.assertEqual(len(strategy.laps),1)
+        # Recording began at the line. Only the third lap included a refuel.
+        self.assertEqual(len(strategy.laps),2)
         plan=strategy.calculate(s,{'expectedUsage':{'fuelConsumption':4}},opt)
         self.assertEqual(plan['average'][0],4)
         self.assertAlmostEqual(plan['last'][0],3)

@@ -35,7 +35,42 @@ def ensure_db(db):
         c.execute('CREATE INDEX IF NOT EXISTS ix_setup_session_lap ON setup_changes(session_id,lap)')
         if 'source' not in [r[1] for r in c.execute('PRAGMA table_info(setup_changes)')]:c.execute("ALTER TABLE setup_changes ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'")
         c.execute("""CREATE TABLE IF NOT EXISTS setup_snapshots(id INTEGER PRIMARY KEY,session_id INTEGER NOT NULL,lap INTEGER NOT NULL,captured_at TEXT NOT NULL DEFAULT (datetime('now')),endpoint TEXT NOT NULL,settings_json TEXT NOT NULL)""")
+        discard_empty_sessions(c)
         merge_recent_fragmented_sessions(c, 12 * 60)
+
+
+def delete_session(con,sid):
+    for table in ('overlay_samples','dynamics','samples','lap_times','session_flags',
+                  'setup_changes','setup_snapshots','imported_setups'):
+        con.execute(f'DELETE FROM {table} WHERE session_id=?',(sid,))
+    con.execute('DELETE FROM coach_library WHERE id LIKE ?',(f'{sid}.%',))
+    con.execute("DELETE FROM coach_pref WHERE json_extract(value,'$.id') LIKE ?",(f'{sid}.%',))
+    con.execute('DELETE FROM sessions WHERE id=?',(sid,))
+
+
+VALID_LAP = """EXISTS (SELECT 1 FROM lap_times t WHERE t.session_id=s.id
+                AND t.valid=1 AND t.lap>0 AND t.lap_time>0 AND t.lap_time<3600)"""
+
+
+def discard_empty_sessions(con):
+    # Hold the write lock across selection and deletion so a recorder cannot resume midway.
+    if not con.in_transaction:
+        con.execute("BEGIN IMMEDIATE")
+    ids=[row[0] for row in con.execute(f"""SELECT s.id FROM sessions s
+        WHERE datetime(s.ended_at)<datetime('now','-12 minutes') AND NOT {VALID_LAP}""")]
+    for sid in ids:
+        delete_session(con,sid)
+    return ids
+
+
+def maintain_history(db,stop):
+    while not stop.wait(60):
+        try:
+            with closing(sqlite3.connect(db,timeout=2)) as con, con:
+                discard_empty_sessions(con)
+        except sqlite3.Error:
+            logging.exception("History maintenance")
+
 
 def session_models(con):
     """Resolve liveries only when their recorded model is unambiguous."""
@@ -213,13 +248,13 @@ def sql_sessions(db):
     if not db.exists(): return []
     with closing(connect(db)) as con:
         models=session_models(con)
-        return [dict(r,model=models.get(r['id'])) for r in con.execute('''SELECT s.*,
+        return [dict(r,model=models.get(r['id'])) for r in con.execute(f'''SELECT s.*,
                (SELECT MIN(lap_time) FROM lap_times t WHERE t.session_id=s.id AND valid=1 AND lap>0 AND lap_time>0 AND lap_time<3600) AS best_time,
                (SELECT COUNT(*) FROM lap_times t WHERE t.session_id=s.id AND valid=1 AND lap>0 AND lap_time>0 AND lap_time<3600) AS valid_count, COALESCE((SELECT favorite FROM session_flags f WHERE f.session_id=s.id),0) AS favorite, (SELECT COUNT(*) FROM samples x WHERE x.session_id=s.id) AS real_count,
                (SELECT MIN(lap) FROM samples x WHERE x.session_id=s.id) AS first_lap,
                (SELECT MAX(lap) FROM samples x WHERE x.session_id=s.id) AS last_lap,
                (SELECT MAX(speed_kmh) FROM samples x WHERE x.session_id=s.id) AS max_speed
-               FROM sessions s ORDER BY s.started_at DESC, s.id DESC LIMIT 300''')]
+               FROM sessions s WHERE s.ended_at IS NULL OR {VALID_LAP} ORDER BY s.started_at DESC, s.id DESC LIMIT 300''')]
 
 def lap_times(db,sid):
     with closing(connect(db)) as con:
@@ -449,6 +484,14 @@ class Handler(BaseHTTPRequestHandler):
             size=int(self.headers.get('Content-Length','0'))
             if size>262144:return self.respond(413,'{"error":"Dados muito grandes"}')
             data=json.loads(self.rfile.read(size) or b'{}')
+            if path=='/api/cg':
+                if self.headers.get('X-Wolf')!='cg' or size>4096:
+                    return self.respond(403,'{}')
+                try:
+                    profiles=preferences.cg_profiles(self.server.db.parent,data)
+                except (KeyError,TypeError,ValueError):
+                    return self.respond(400,'{}')
+                return self.respond(200,json.dumps(profiles))
             if path=='/api/dynamics/mode':
                 import dynamics
                 if type(data.get('enabled')) is not bool or self.headers.get('Content-Type')!='application/json':
@@ -499,19 +542,7 @@ class Handler(BaseHTTPRequestHandler):
                     favorite=1 if data.get('favorite') else 0
                     con.execute('INSERT INTO session_flags(session_id,favorite) VALUES(?,?) ON CONFLICT(session_id) DO UPDATE SET favorite=excluded.favorite',(sid,favorite))
                 elif path=='/api/delete':
-                    # Apenas sessão e amostras relacionadas, nunca apaga outros registros.
-                    con.execute('DELETE FROM overlay_samples WHERE session_id=?',(sid,))
-                    con.execute('DELETE FROM dynamics WHERE session_id=?',(sid,))
-                    con.execute('DELETE FROM samples WHERE session_id=?',(sid,))
-                    try:con.execute('DELETE FROM lap_times WHERE session_id=?',(sid,))
-                    except sqlite3.OperationalError:pass
-                    con.execute('DELETE FROM session_flags WHERE session_id=?',(sid,))
-                    con.execute('DELETE FROM setup_changes WHERE session_id=?',(sid,))
-                    con.execute('DELETE FROM setup_snapshots WHERE session_id=?',(sid,))
-                    con.execute('DELETE FROM imported_setups WHERE session_id=?',(sid,))
-                    con.execute('DELETE FROM coach_library WHERE id LIKE ?',(f'{sid}.%',))
-                    con.execute("DELETE FROM coach_pref WHERE json_extract(value,'$.id') LIKE ?",(f'{sid}.%',))
-                    con.execute('DELETE FROM sessions WHERE id=?',(sid,))
+                    delete_session(con,sid)
                 else:return self.respond(404,'{"error":"Rota não encontrada"}')
             return self.respond(200,'{"ok":true}')
         except (ValueError,TypeError,sqlite3.Error,json.JSONDecodeError) as e:
@@ -521,6 +552,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path=='/api/storage':
                 return self.respond(200,json.dumps(storage_usage(self.server.db)))
+            if path=='/api/cg':
+                return self.respond(200,json.dumps(preferences.cg_profiles(self.server.db.parent)))
             if path=='/preferences.js':
                 import overlays
                 state=dict(prefs=preferences.settings(self.server.db.parent), icons=preferences.ICONS,
