@@ -1,11 +1,11 @@
-# Wolf Telemetry 4.3
+# Wolf Telemetry 4.4
 
-O overlay de Integridade agora tem ícones, cores por nível de dano e um modo avançado com desenho do carro. [Veja as novidades da 4.3](NOTAS-4.3.md).
+A versão 4.4 registra pausas nos overlays e no gravador para ajudar a investigar engasgos em sessões longas. [Veja as notas da atualização](NOTAS-4.4.md).
 
 Versão de testes para Le Mans Ultimate no Windows x64. Requer Microsoft Edge WebView2.
 
-- [Baixar instalador 4.3](https://github.com/laionel00/WolfTelemetry/releases/download/v4.3.0/WolfTelemetry-Setup-4.3.exe) e iniciar pelo menu Iniciar.
-- [Baixar ZIP portátil 4.3](https://github.com/laionel00/WolfTelemetry/releases/download/v4.3.0/WolfTelemetry-Portable-4.3.zip), extrair em uma pasta nova com permissão de escrita e abrir WolfTelemetry.exe.
+- [Baixar instalador 4.4](https://github.com/laionel00/WolfTelemetry/releases/download/v4.4.0/WolfTelemetry-Setup-4.4.exe) e iniciar pelo menu Iniciar.
+- [Baixar ZIP portátil 4.4](https://github.com/laionel00/WolfTelemetry/releases/download/v4.4.0/WolfTelemetry-Portable-4.4.zip), extrair em uma pasta nova com permissão de escrita e abrir WolfTelemetry.exe.
 
 Os dois pacotes criam o banco vazio no primeiro uso em uma pasta nova. Atualizar na mesma pasta preserva os dados existentes. Feche outras versões antes de abrir.
 
@@ -46,3 +46,21 @@ Clique em **Iniciar** para gravar quando o LMU disponibilizar telemetria. A grav
 Execute BUILD_WINDOWS.bat para compilar a partir do código com Python no Windows. Para gerar os dois pacotes, siga o [guia do instalador](INSTALADOR.md). Ao executar diretamente em dist na árvore do projeto, o Wolf pode reutilizar o banco de desenvolvimento.
 
 Consulte os guias de [dinâmica veicular](RELATORIO-DINAMICA.md) e [Racing Coach](RACING-COACH.md).
+
+## Diagnóstico de sessões longas
+
+Use apenas uma versão do Wolf por vez. Os arquivos ficam em `data/logs` junto ao banco usado pelo aplicativo.
+
+- `desktop-health.log` acompanha a janela e soma a memória residente dos descendentes (inclui WebView e gravador, com possível dupla contagem de páginas compartilhadas).
+- `recorder-health.log` acompanha o gravador. `recorder-desktop.log` registra as mensagens de console dele.
+- `dashboard-health.log` acompanha o servidor quando iniciado separadamente.
+
+Cada um desses logs tem rotação em 2 MiB mais três cópias. As amostras são locais, a cada 30 segundos. O primeiro valor de CPU é de inicialização. CPU de processo pode superar 100% com vários núcleos. Sem psutil os campos de processo e RAM ficam indisponíveis. Valores de tamanho -1 indicam arquivo ausente ou inacessível.
+
+Compare private_mb, rss_mb, children_rss_mb, handles e threads com a carga em repouso e durante a corrida. available_mb indica RAM livre para uso. wal_mb mede o arquivo auxiliar do SQLite. WARNING sinaliza RAM do sistema a partir de 90%, menos de 1 GiB de disco, 30 s sem sinal do loop do gravador ou consulta periódica da interface, ou operação monitorada de pelo menos 2 s. Uma janela suspensa pode atrasar esse sinal. A ausência de exit pode indicar interrupção abrupta. Travamento total pode impedir a última escrita.
+
+Se o PC começar a ficar lento, encerre o Wolf assim que for seguro. Anote horário e painéis ativos, preserve os logs e cópias numeradas antes de novas sessões. Revise caminhos e mensagens antes de compartilhar. Os logs não são enviados automaticamente.
+
+### Pausas curtas na corrida
+
+Procure `stall` em `overlay-health.log` e `recorder-health.log`. O detector compara intervalos com a cadência esperada e registra também etapas individuais a partir de 50 ms. A fila guarda até 256 observações por processo. Uma thread resume o pico por segundo, com instante Unix (peak_at), duração (ms), intervalo esperado (budget_ms) e etapas observadas (stages). O mesmo atraso pode aparecer em várias etapas. Os tempos incluem espera pelo sistema operacional. Esses valores não medem os quadros apresentados pelo jogo.

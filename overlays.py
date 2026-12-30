@@ -1,5 +1,6 @@
 """Wolf desktop HUD. One Tk process, one shared-memory reader."""
 import preferences
+import diagnostics
 import radar
 import coach_live
 import ctypes
@@ -447,7 +448,7 @@ class Manager:
             else:
                 if not self.process or not self.process.is_alive():
                     reader, self.writer = mp.Pipe(False)
-                    self.process = mp.Process(target=run, args=(reader, self.path.parent), daemon=True)
+                    self.process = mp.Process(target=run_process, args=(reader, self.path.parent), daemon=True)
                     self.process.start()
                     reader.close()
                 self.writer.send((self.config, reset))
@@ -560,10 +561,16 @@ def garage_hidden(sample,monitor=None):
     return in_monitor or sc.get('in_garage',False) or not sc.get('realtime',True)
 
 
+def run_process(pipe, folder):
+    diagnostics.start(folder / "wolf_telemetry.db", "overlay")
+    run(pipe, folder)
+
+
 def run(pipe, folder):
     import tkinter as tk
     import wolf
     import psutil
+    stalls = diagnostics.stalls
     root = tk.Tk()
     root.withdraw()
     debug_path = folder/'logs'/'overlay-debug.log'
@@ -720,6 +727,8 @@ def run(pipe, folder):
 
     def tick():
         nonlocal display, config, reader, check, reference, last_sample, last_seen, signals
+        diagnostics.beat()
+        started = time.monotonic()
         try:
             while pipe.poll():
                 previous = config
@@ -749,6 +758,7 @@ def run(pipe, folder):
                     reader = wolf.LiveReader()
                 except OSError:
                     pass
+        stalls.check("config_processes", time.monotonic()-started)
         radius = config['radar']['radius'] if 'radar' in windows else 0
         sample = reader.read(hud=windows,radar_range=radius) if reader and windows else None
         paused = False
@@ -757,6 +767,7 @@ def run(pipe, folder):
             paused = signals.update(sample,now,config['trace'],rest.values.get('monitor'))
             last_sample,last_seen = sample,now
         elif reader and last_sample and now-last_seen < .2:
+            stalls.previous = None
             return root.after(16,tick)
         else:
             signals = SignalFilter()
@@ -786,7 +797,10 @@ def run(pipe, folder):
                     c.notice.master.withdraw()
                 if c.master.state()!='withdrawn':
                     c.master.withdraw()
+            stalls.previous = None
             return root.after(75,tick)
+        stalls.tick(started, 1/60)
+        stalls.check("prepare", time.monotonic()-now)
         delta = None
         if sample and 'delta' in windows:
             delta = reference.update(sample,config['delta']['scope'])
@@ -817,15 +831,18 @@ def run(pipe, folder):
                 banner(c,config[key],c.plan['state'])
                 visible = show_fuel(c.plan,config[key])
             if visible:
+                panel_start = time.monotonic()
                 try:
                     draw(c,key,sample,history,delta,rest.values,config['locked'],config[key])
                 except (ValueError,TypeError,KeyError,AttributeError,OverflowError,IndexError):
                     draw(c,key,None,history,None,{},config['locked'],config[key])
+                stalls.check(key, time.monotonic()-panel_start)
                 if c.master.state()=='withdrawn':
                     reveal(c,key)
                     debug('revealed '+key)
             elif c.master.state()!='withdrawn':
                 c.master.withdraw()
+        stalls.check("tick", time.monotonic()-started, 1/60)
         spent = (time.monotonic()-now)*1000
         root.after(max(1,round(1000/60-spent)) if sample else 350,tick)
 

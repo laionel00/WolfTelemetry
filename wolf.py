@@ -1,5 +1,6 @@
 """Wolf Telemetry v0.1.1 — recorder local do LMU. Python 3.10+ (Windows)."""
 from __future__ import annotations
+import diagnostics
 import argparse, ctypes, json, math, os, sqlite3, subprocess, sys, time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -350,6 +351,7 @@ def main():
  ap.add_argument('--stop-file',type=Path,help='Arquivo de controle para encerramento limpo do gravador')
  args=ap.parse_args()
  if args.hz<=0 or args.hz>20:ap.error('Use --hz entre 0.1 e 20')
+ diagnostics.start(args.db, "recorder")
  rec=Recorder(args.db);reader=None;idx=0;miss=0;rest=SetupRestReader() if not args.demo else None
  print('Wolf Telemetry 0.1.1 | DB:',args.db,'| Modo:', 'DEMO' if args.demo else 'LMU')
  try:
@@ -358,10 +360,13 @@ def main():
   pool=ThreadPoolExecutor(max_workers=2);probe=poll=None;check=0;running=False
   until=time.monotonic()+args.seconds
   while True:
+   diagnostics.beat()
    if args.stop_file and args.stop_file.exists():
     args.stop_file.unlink(missing_ok=True)
     break
    start=time.monotonic()
+   previous=diagnostics.stalls.previous
+   diagnostics.stalls.previous=None
    if args.demo:
     if start>=until:break
     sample=mock(idx);idx+=1
@@ -402,8 +407,14 @@ def main():
      if span_car!=sample['car']:
       if span_car is not None and dynamic and not args.demo:sample['frame'][dynamics.KEYS.index('steer')]=None
       span_car=sample['car'];setup_span=None
+     budget=1/args.hz if args.demo or not (dynamic or rec.panels) else .008
+     diagnostics.stalls.previous=previous
+     diagnostics.stalls.tick(start,budget)
+     before_capture=time.monotonic()
+     diagnostics.stalls.check("read_and_config",before_capture-start)
      if args.demo:rec.write(sample,'demo')
      else:rec.capture(sample)
+     diagnostics.stalls.check("capture",time.monotonic()-before_capture)
      if rest and rec.session_id:
       snapshot=None
       if poll and poll.done():

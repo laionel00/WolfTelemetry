@@ -1,5 +1,6 @@
 """Wolf Telemetry dashboard etapa A; Python 3.10+, no third-party dependencies."""
 from __future__ import annotations
+import diagnostics
 import preferences
 import sys
 import argparse, json, sqlite3, webbrowser, math, re, logging
@@ -451,6 +452,7 @@ class Handler(BaseHTTPRequestHandler):
             # WinError 10053/10054 and broken pipes are routine when tabs reload
             # or a browser cancels an older session request.
             return False
+    @diagnostics.timed
     def do_POST(self):
         path=urlparse(self.path).path
         try:
@@ -547,6 +549,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(200,'{"ok":true}')
         except (ValueError,TypeError,sqlite3.Error,json.JSONDecodeError) as e:
             return self.respond(400,json.dumps({'error':str(e)}))
+    @diagnostics.timed
     def do_GET(self):
         path=urlparse(self.path).path
         try:
@@ -619,7 +622,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('--db',type=Path,default=DEFAULT_DB);ap.add_argument('--port',type=int,default=8765);ap.add_argument('--no-browser',action='store_true',help='Não abre navegador automaticamente')
-    args=ap.parse_args();ensure_db(args.db);server=ThreadingHTTPServer(('127.0.0.1',args.port),Handler);server.db=args.db.resolve()
+    args=ap.parse_args();diagnostics.start(args.db, "dashboard");ensure_db(args.db);server=ThreadingHTTPServer(('127.0.0.1',args.port),Handler);server.db=args.db.resolve()
     url=f'http://127.0.0.1:{args.port}'
     print(f'Wolf Telemetry Dashboard Etapa A | Banco: {server.db}\nAbra: {url}\nCtrl+C encerra o painel')
     try:

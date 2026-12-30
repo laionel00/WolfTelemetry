@@ -1,5 +1,6 @@
 """Wolf Telemetry desktop window for Windows."""
 from __future__ import annotations
+import diagnostics
 
 import ctypes
 import json
@@ -90,10 +91,11 @@ function initializeDesktop(){
  const auto=panel.querySelector('input');
  function setRecorderStatus(message,connected){if(status.textContent!==message)status.textContent=message;statusContainer.classList.toggle('connected',connected===true);statusContainer.classList.toggle('closed',connected!==true);}
  async function refresh(){
-  try{const state=await api.recording_status();setRecorderStatus(state.message,state.connected);start.disabled=state.running;stop.disabled=!state.running||state.external;}
+  try{const state=await api.ui_status();setRecorderStatus(state.message,state.connected);start.disabled=state.running;stop.disabled=!state.running||state.external;}
   catch(error){setRecorderStatus('Não foi possível consultar o gravador.',false);}
  }
- refresh();setInterval(refresh,3000);
+ async function pollRecorder(){await refresh();setTimeout(pollRecorder,3000)}
+ pollRecorder();
  start.addEventListener('click',async()=>{start.disabled=true;const result=await api.start_recording();setRecorderStatus(result.message,false);await refresh();});
  stop.addEventListener('click',async()=>{stop.disabled=true;const result=await api.stop_recording();setRecorderStatus(result.message,false);await refresh();});
  auto.addEventListener('change',async()=>{const result=await api.set_start_on_open(auto.checked);status.textContent=result.message;});
@@ -161,7 +163,6 @@ class DesktopController:
         self.stop_file = self.data_dir / ".desktop-recorder.stop"
         self.log_path = self.data_dir / "logs" / "recorder-desktop.log"
         self.process: subprocess.Popen | None = None
-        self.log_handle = None
         self.lock = threading.Lock()
         self.start_on_open = self._read_preference()
 
@@ -204,6 +205,11 @@ class DesktopController:
             encoding="utf-8",
         )
         temporary.replace(self.settings_path)
+
+    @diagnostics.timed
+    def ui_status(self):
+        diagnostics.beat()
+        return self.recording_status()
 
     def recording_status(self) -> dict:
         game_running, connected = self._lmU_connection_status()
@@ -271,6 +277,7 @@ class DesktopController:
         except (OSError, ImportError, AttributeError, TypeError, ValueError):
             return True, False
 
+    @diagnostics.timed
     def system_status(self) -> dict:
         game_running = False
         lmu_cpu = None
@@ -462,22 +469,17 @@ class DesktopController:
             else:
                 command = [sys.executable, "-u", str(Path(__file__).resolve()), "--record"]
             command.extend(("--db", str(self.db_path), "--stop-file", str(self.stop_file), "--log-file", str(self.log_path)))
-            self.log_handle = self.log_path.open("a", encoding="utf-8")
-            self.log_handle.write("\n--- Gravador iniciado pelo aplicativo desktop ---\n")
-            self.log_handle.flush()
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             try:
                 self.process = subprocess.Popen(
                     command,
                     cwd=str(self.root),
                     stdin=subprocess.DEVNULL,
-                    stdout=self.log_handle,
+                    stdout=subprocess.DEVNULL,
                     stderr=subprocess.STDOUT,
                     creationflags=flags,
                 )
             except OSError as error:
-                self.log_handle.close()
-                self.log_handle = None
                 return {"ok": False, "message": f"Não foi possível iniciar o gravador: {error}"}
         return {"ok": True, "message": "Gravador ativo; aguardando o LMU ou telemetria disponível."}
 
@@ -495,7 +497,6 @@ class DesktopController:
                 return {"ok": False, "message": "Pare o supervisor do Windows pelo comando PARAR_WOLF.bat."}
             process = self.process
             if process is None or process.poll() is not None:
-                self._close_log()
                 return {"ok": True, "message": "O gravador já está parado."}
             self.stop_file.write_text("stop", encoding="utf-8")
         try:
@@ -509,14 +510,7 @@ class DesktopController:
                 process.wait()
         finally:
             self.stop_file.unlink(missing_ok=True)
-            self._close_log()
         return {"ok": True, "message": "Gravação encerrada e dados pendentes salvos."}
-
-    def _close_log(self) -> None:
-        if self.log_handle is not None:
-            self.log_handle.close()
-            self.log_handle = None
-
 
 def main() -> None:
     if "--record" in sys.argv:
@@ -527,7 +521,7 @@ def main() -> None:
             log_path = Path(arguments[log_index + 1])
             del arguments[log_index:log_index + 2]
             log_path.parent.mkdir(parents=True, exist_ok=True)
-            sys.stdout = log_path.open("a", encoding="utf-8", buffering=1)
+            sys.stdout = diagnostics.Console(log_path)
             sys.stderr = sys.stdout
         sys.argv = [sys.argv[0], *arguments]
         import wolf
@@ -537,6 +531,8 @@ def main() -> None:
 
     root = app_root()
     db_path = root / "data" / "wolf_telemetry.db"
+    diagnostics.beat()
+    diagnostics.start(db_path, "desktop")
     dashboard.ensure_db(db_path)
     controller = DesktopController(root, db_path)
     controller._hud.configure()
@@ -571,7 +567,7 @@ def main() -> None:
     controller._url = f"http://127.0.0.1:{server.server_port}"
     webview.settings['ALLOW_DOWNLOADS'] = True
     window = webview.create_window(
-        "Wolf Telemetry v4.3 · Racing Coach",
+        "Wolf Telemetry v4.4 · Racing Coach",
         f"http://127.0.0.1:{server.server_port}",
         width=1440,
         height=920,
